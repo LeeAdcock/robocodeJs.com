@@ -438,7 +438,15 @@ function exposeBot(bot: Bot, isolate: ivm.Isolate) {
     )
   );
 
-  exposeGetter(bot, isolate, 'bot.getId', '_bot_getId', () => bot.getId());
+  // The id is fixed before init (Environment.restart assigns the seed-derived
+  // id ahead of compiler.init; spawnBot keeps the constructor's), so it's
+  // copied in once like the arena size instead of costing a host round trip
+  // per call (GitHub #507). JSON.stringify makes it a safe string literal.
+  isolate
+    .compileScriptSync(
+      `{ const id = ${JSON.stringify(String(bot.getId()))}; bot.getId = () => id; }`
+    )
+    .runSync(bot.getContext(), {});
   exposeGetter(bot, isolate, 'bot.getSpeed', '_bot_getSpeed', () =>
     bot.getSpeed()
   );
@@ -817,26 +825,28 @@ const init = (
       )
       .runSync(bot.getContext(), {});
 
-    // Expose arena
-    bot
-      .getContext()
-      .global.setSync(
-        '_arena_getWidth',
-        () => new ivm.ExternalCopy(env.getArena().getWidth())
-      );
-    bot
-      .getContext()
-      .global.setSync(
-        '_arena_getHeight',
-        () => new ivm.ExternalCopy(env.getArena().getHeight())
-      );
+    // Expose arena. The arena's size is fixed for its lifetime (Arena has no
+    // setter), so it is copied into the isolate once here as plain numbers
+    // rather than bridged per call. A native getter was a synchronous host
+    // round trip on every call — bot code runs on the thread pool, so each one
+    // hops back to the main thread — and a bot reading the size inside a
+    // prediction loop made ticks take seconds (GitHub #507). Validated as
+    // finite numbers before being written into the script source.
+    const arenaWidth = Number(env.getArena().getWidth());
+    const arenaHeight = Number(env.getArena().getHeight());
+    if (!Number.isFinite(arenaWidth) || !Number.isFinite(arenaHeight)) {
+      throw new Error('arena size must be finite numbers');
+    }
     process
       .getSandbox()
       .compileScriptSync(
         `
         arena = {};
-        arena.getWidth = () => _arena_getWidth().copy();
-        arena.getHeight = () => _arena_getHeight().copy();
+        {
+          const width = ${arenaWidth}, height = ${arenaHeight};
+          arena.getWidth = () => width;
+          arena.getHeight = () => height;
+        }
 
         // Attach methods as NON-enumerable properties, so Object.keys /
         // for...in / spread / JSON.stringify see only an object's data — a
