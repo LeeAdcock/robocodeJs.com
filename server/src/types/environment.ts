@@ -59,6 +59,13 @@ export class Process {
   // this and skips the query for a non-persisted process.
   public readonly persisted: boolean;
 
+  // Per-tick time budget bookkeeping (see Environment.enforceTickBudget). A
+  // script (re)load isn't part of any tick's bot work but runs in this same
+  // isolate, so a tick it overlaps (a live save mid-match) can't be judged:
+  // compiler.execute counts loads in flight and flags that one happened.
+  public loadsInFlight = 0;
+  public loadedSinceMark = false;
+
   private sandbox: ivm.Isolate | null = null;
 
   constructor(appId: AppId, persisted = true) {
@@ -114,6 +121,49 @@ export class Process {
     this.sandbox = null;
   }
 
+  // Total wall time this app's isolate has spent running bot code (ns), or
+  // undefined if it has none. One isolate per app, shared by all its bots, so a
+  // delta across a tick is exactly that app's time in the tick — including time
+  // blocked on host calls, which CPU time would miss (the #507 cost was mostly
+  // that). Never creates an isolate.
+  wallTimeNs = (): bigint | undefined =>
+    this.sandbox && !this.sandbox.isDisposed
+      ? this.sandbox.wallTime
+      : undefined;
+
+  // Fault the whole app for blowing the per-tick budget: every live bot is
+  // marked crashed (Simulation kills it next tick), told why in its log, and
+  // reported on the fault feed — the same shape as onCatastrophicError above.
+  faultTickBudget(tickMs: number, budgetMs: number, arenaId: string) {
+    const msg = `${ErrorCodes.E029}: app exceeded the per-tick time budget (${tickMs} ms in one tick, limit ${budgetMs} ms)`;
+    logger.warn(
+      {
+        event: LogEvent.BOT_FAULT,
+        kind: 'tick-budget',
+        // A time-limit fault, like a sandbox timeout: feeds the same
+        // robocodejs-bot-timeout alarm (event=bot.fault timedOut=true).
+        timedOut: true,
+        appId: this.appId,
+        arenaId,
+        tickMs,
+        budgetMs,
+      },
+      'bot tick-budget fault (sandbox timeout)'
+    );
+    this.bots
+      .filter((bot) => bot.health > 0 && !bot.appCrashed)
+      .forEach((bot) => {
+        bot.appCrashed = true;
+        bot.logger.error(new Error(msg));
+        compiler.emitBotFault(
+          bot,
+          ErrorCodes.E029,
+          'tick-budget',
+          new Error(msg)
+        );
+      });
+  }
+
   dispose() {
     this.bots.forEach((bot) => bot.getContext().release());
     this.bots = [];
@@ -131,6 +181,20 @@ export const SUDDEN_DEATH_TIME = 7500;
 // damage (bots still move, scan, aim, and fire) so teams can settle off their
 // spawn before combat — removing the last of the start-position luck. ~10s at 1x.
 export const DEPLOY_TICKS = 100;
+
+// Per-tick time budget per app (GitHub #507), in ms of the app's isolate wall
+// time within one tick (all its bots' handlers, timers and command resumptions
+// together). The per-call SANDBOX_TIMEOUT_MS can't catch an app whose bots each
+// stay under it while their sum stalls the arena for seconds. Over the budget,
+// the app is faulted (E029). TICK_BUDGET_MS=0 disables it.
+export const tickBudgetMs = (): number => {
+  const raw = process.env.TICK_BUDGET_MS?.trim();
+  // Unset or blank means the default: Number('') is 0, which would otherwise
+  // silently switch the budget off.
+  if (!raw) return 1000;
+  const v = Number(raw);
+  return Number.isFinite(v) && v >= 0 ? v : 1000;
+};
 
 export default class Environment {
   public processes: Process[] = [];
@@ -187,6 +251,8 @@ export default class Environment {
   // health gauge (read by /health via EnvironmentService.metrics) — a rising value
   // flags an overloaded arena. 0 until the first tick completes.
   private avgTickMs = 0;
+  // Last time this arena logged arena.slow (ms epoch), for throttling.
+  private slowLoggedAt = 0;
 
   // Where this arena's cumulative bot stats go when they're flushed, or null to
   // discard them. Null by DEFAULT, and that default is load-bearing: only
@@ -717,6 +783,8 @@ export default class Environment {
     // New generation before anything moves: every getter value cached in the
     // previous tick is now stale (see stateGen).
     this.stateGen += 1;
+    const budgetMs = tickBudgetMs();
+    const marks = budgetMs > 0 ? this.markTickBudget() : null;
     Simulation.run(this);
     this.clock.time = this.clock.time + 1;
 
@@ -785,6 +853,66 @@ export default class Environment {
     // Run the bots' reactions to this tick (handlers, timers, command
     // resumptions) to their next await-park before the next tick begins.
     await this.drainBotWork();
+
+    if (marks) this.enforceTickBudget(marks, budgetMs);
+  };
+
+  // A sustained slow arena (EMA tick time over ARENA_SLOW_TICK_MS, default 1 s)
+  // logs event=arena.slow at most once a minute, which the
+  // robocodejs-arena-slow alarm counts (cloudwatch-ops-alarms.config): ~5 in 5
+  // minutes means an arena has stayed slow that long. The per-tick budget faults
+  // a slow APP; this catches slowness it doesn't (host contention, many apps).
+  private maybeLogSlow = () => {
+    const raw = Number(process.env.ARENA_SLOW_TICK_MS);
+    const threshold = Number.isFinite(raw) && raw > 0 ? raw : 1000;
+    if (this.avgTickMs <= threshold) return;
+    const now = Date.now();
+    if (now - this.slowLoggedAt < 60_000) return;
+    this.slowLoggedAt = now;
+    logger.warn(
+      {
+        event: LogEvent.ARENA_SLOW,
+        arenaId: this.arena.getId(),
+        avgTickMs: Math.round(this.avgTickMs),
+        apps: this.processes.length,
+      },
+      'arena ticks are slow'
+    );
+  };
+
+  // Snapshot each app's isolate wall time before the tick's bot work. An app
+  // with a bot STARTing this tick is exempt for this tick: START is one-off
+  // setup that may legitimately be heavy, and each handler is still bounded by
+  // SANDBOX_TIMEOUT_MS.
+  private markTickBudget = () =>
+    this.processes.map((process) => {
+      process.loadedSinceMark = false;
+      return {
+        process,
+        before: process.wallTimeNs(),
+        starting: process.bots.some(
+          (bot) => bot.health > 0 && bot.codeLoaded && bot.needsStarting
+        ),
+      };
+    });
+
+  private enforceTickBudget = (
+    marks: ReturnType<Environment['markTickBudget']>,
+    budgetMs: number
+  ) => {
+    for (const { process, before, starting } of marks) {
+      if (before === undefined || starting) continue;
+      // A script load overlapped this tick in the same isolate; its time isn't
+      // the app's tick work, so this tick can't be judged.
+      if (process.loadsInFlight > 0 || process.loadedSinceMark) continue;
+      const after = process.wallTimeNs();
+      if (after === undefined) continue;
+      const tickMs = Math.round(Number(after - before) / 1e6);
+      if (tickMs <= budgetMs) continue;
+      if (!process.bots.some((bot) => bot.health > 0 && !bot.appCrashed))
+        continue;
+      process.faultTickBudget(tickMs, budgetMs, this.arena.getId());
+    }
   };
 
   // The self-scheduling tick loop. Replaces the fixed setInterval so the cadence
@@ -801,6 +929,7 @@ export default class Environment {
         // EMA (alpha 0.2) so a single slow tick doesn't dominate the gauge.
         this.avgTickMs =
           this.avgTickMs === 0 ? elapsed : this.avgTickMs * 0.8 + elapsed * 0.2;
+        this.maybeLogSlow();
         if (!this.running) break;
         const target = this.tickMs();
         const delay = target > 0 ? Math.max(0, target - elapsed) : 0;

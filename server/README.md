@@ -40,7 +40,9 @@ PostgreSQL connection (see `src/util/db.ts`):
 | `RDS_PASSWORD` | database password |
 | `GOOGLE_CLIENT_ID` | OAuth client id tokens are verified against (audience); defaults to the app's client id. Must match the id the UI signs in with. |
 | `NODE_ENV` | `production` enables the `Secure` flag on the session cookie |
-| `SANDBOX_TIMEOUT_MS` | wall-clock ceiling for a single synchronous entry into bot code — script load, event handlers, and timer callbacks (default `5000`) |
+| `SANDBOX_TIMEOUT_MS` | wall-clock ceiling for a single synchronous entry into bot code — script load, event handlers, and timer callbacks (default `1000`) |
+| `TICK_BUDGET_MS` | per-tick time budget per app: its isolate's total wall time across one tick's bot work (all its bots' handlers, timers and command resumptions). Over it, every bot of the app is faulted with `E029` (logged as `bot.fault` `kind:"tick-budget"` `timedOut:true`). START ticks and ticks overlapped by a script load are exempt. Default `1000`, `0` disables. |
+| `ARENA_SLOW_TICK_MS` | an arena whose average tick time stays above this logs `event=arena.slow` (at most once a minute per arena), which the `robocodejs-arena-slow` alarm counts. Default `1000`. |
 | `LOG_LEVEL` | application log level (`trace`/`debug`/`info`/`warn`/`error`/`fatal`/`silent`); defaults to `debug` in local dev, `info` otherwise, `silent` under test |
 | `RDS_SSL` / `RDS_SSL_NO_VERIFY` | TLS to Postgres — verified against the vendored RDS CA bundle (`certs/rds-global-bundle.pem`) by default. `RDS_SSL_NO_VERIFY=true` encrypts without verifying the CA (old behaviour, for a non-RDS cert); `RDS_SSL=false` disables TLS. |
 | `PG_POOL_MAX` / `PG_POOL_CONNECT_TIMEOUT_MS` / `PG_POOL_IDLE_TIMEOUT_MS` | Postgres pool sizing (defaults `20` / `5000` / `30000`). `max` is per instance, sized so 4 instances still fit the `db.t3.micro`'s ~112 `max_connections`. The connect timeout makes an exhausted pool fail fast instead of queueing forever, and each timeout is logged as `event=db.error`. Invalid values fall back to the default with a warning. See `src/util/db.ts`. |
@@ -186,7 +188,8 @@ Beyond ordinary info/debug logs, a set of **named fault/security events** is log
 
 | `event` | Level | Meaning / why monitor |
 | --- | --- | --- |
-| `bot.fault` | warn | A bot crashed (`kind`: `load`/`init`/`handler`/`timer`/`callback`, or `log-flood`). **`timedOut: true`** means it tripped `SANDBOX_TIMEOUT_MS` — a runaway loop or possible sandbox-escape attempt; alert on these specifically. A rising overall rate signals broken bots. |
+| `bot.fault` | warn | A bot crashed (`kind`: `load`/`init`/`handler`/`timer`/`callback`, `log-flood`, or `tick-budget` — the whole app blew `TICK_BUDGET_MS`, `E029`). **`timedOut: true`** means it tripped `SANDBOX_TIMEOUT_MS` or the tick budget — a runaway loop or possible sandbox-escape attempt; alert on these specifically. A rising overall rate signals broken bots. |
+| `arena.slow` | warn | An arena's average tick time stayed above `ARENA_SLOW_TICK_MS` (default 1 s); at most once a minute per arena. Sustained (≥5 in 5 min) trips `robocodejs-arena-slow`. The per-tick budget (`E029`) faults a slow _app_; this catches slowness it doesn't, such as host contention. |
 | `sandbox.catastrophic` | error | A fatal V8 error in an isolate — typically the 8 MB memory limit (runaway allocation / abuse). |
 | `auth.failed` | warn | A gated route rejected an invalid/expired credential. A spike suggests probing or a token problem. |
 | `auth.forbidden` | warn | An authenticated user tried to act on **another** user's resource (`actor`/`target`) — potential abuse; the sharpest access-control signal. |

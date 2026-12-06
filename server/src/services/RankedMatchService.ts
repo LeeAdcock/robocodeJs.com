@@ -138,6 +138,31 @@ class RankedMatchService {
   // are what tell them apart. Note this reads the retained rows, and a pairing's
   // pre-edit rows are retired as soon as it plays again (see deleteStaleForPair),
   // so right after an edit the counts can run slightly low.
+  // Unrated (undecided/void) matches per app, across the rows currently kept —
+  // which, by the pair cap and write-time pruning, are its matches against its
+  // opponents' current versions. pickPair adds these to ratingGames when
+  // choosing the least-played anchor: an unrated match never increments
+  // ratingGames, so an app whose matches never decide would otherwise stay in
+  // the anchor band forever (GitHub #507). "Unrated" is the same test as
+  // outcomesSince. Folded in JS (pg-mem portable); the table is bounded by the
+  // cap, so this is one small query per poll.
+  unratedCountsByApp = (): Promise<Map<AppId, number>> => {
+    return pool
+      .query({
+        text:
+          'SELECT appA, appB FROM ranked_match ' +
+          'WHERE winnerId IS NULL AND deltaA = 0 AND deltaB = 0',
+      })
+      .then((res) => {
+        const counts = new Map<AppId, number>();
+        for (const row of res?.rows ?? []) {
+          for (const id of [row.appa, row.appb] as AppId[])
+            counts.set(id, (counts.get(id) ?? 0) + 1);
+        }
+        return counts;
+      });
+  };
+
   outcomesSince = (
     since: Date
   ): Promise<{ total: number; unrated: number }> => {

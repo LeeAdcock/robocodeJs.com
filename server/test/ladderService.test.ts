@@ -27,6 +27,8 @@ vi.mock('../src/services/RankedMatchService', () => ({
     // pairing is open and these tests see the pre-cap selection behaviour.
     matchesForApp: vi.fn().mockResolvedValue([]),
     deleteStaleForPair: vi.fn().mockResolvedValue(0),
+    // No unrated history by default: anchor order is plain ratingGames.
+    unratedCountsByApp: vi.fn().mockResolvedValue(new Map()),
   },
 }));
 
@@ -333,6 +335,23 @@ describe('LadderService.pickPair', () => {
 
     const pair = await ladderService.pickPair();
     expect(pair).toEqual(['rookie', 'near']);
+    rnd.mockRestore();
+  });
+
+  it('counts unrated matches as played, so a never-deciding app stops anchoring (#507)', async () => {
+    const rnd = vi.spyOn(Math, 'random').mockReturnValue(0);
+    getCandidates.mockResolvedValue([
+      cand('stuck', 1500, 0), // 0 rated games, but 62 undecided matches
+      cand('newbie', 1500, 5),
+      cand('mid', 1505, 20),
+      cand('vet', 1510, 40),
+    ] as never);
+    vi.mocked(rankedMatchService.unratedCountsByApp).mockResolvedValueOnce(
+      new Map([['stuck', 62]])
+    );
+    const pair = await ladderService.pickPair();
+    // newbie (5 played) anchors now, not stuck (0 rated + 62 unrated).
+    expect(pair?.[0]).toBe('newbie');
     rnd.mockRestore();
   });
 

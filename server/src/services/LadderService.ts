@@ -319,7 +319,13 @@ class LadderService {
     const cap = opts.pairMatchCap ?? this.pairMatchCap();
 
     // 1. Anchor: random pick among the fewest-played quartile (at least 1).
-    const byGames = [...pool].sort((a, b) => a.ratingGames - b.ratingGames);
+    // "Played" counts unrated matches too: they never bump ratingGames, so an
+    // app whose matches never decide would otherwise anchor every poll and
+    // monopolise the ladder until its pairs saturate (GitHub #507).
+    const unrated = await rankedMatchService.unratedCountsByApp();
+    const played = (c: LadderCandidate) =>
+      c.ratingGames + (unrated.get(c.appId) ?? 0);
+    const byGames = [...pool].sort((a, b) => played(a) - played(b));
     const anchorBand = byGames.slice(
       0,
       Math.max(1, Math.ceil(pool.length / 4))

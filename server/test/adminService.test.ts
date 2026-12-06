@@ -279,6 +279,15 @@ describe('AdminService (pg-mem)', () => {
     });
   });
 
+  it('unratedCountsByApp() counts only void matches, on both sides (pg-mem)', async () => {
+    // From outcomesSince above: m1 rated win, m2 rated draw, m3/m4 unrated —
+    // all app(1) vs app(4).
+    const counts = await rankedMatchService.unratedCountsByApp();
+    expect(counts.get(app(1))).toBe(2);
+    expect(counts.get(app(4))).toBe(2);
+    expect(counts.has(app(2))).toBe(false);
+  });
+
   it('resetAppLadder() clears broken and the app’s match history, keeping its rating', async () => {
     // outcomesSince above left four app(1)-vs-app(4) rows; app(1) is broken.
     const before = await adminService.appSource(app(1));
