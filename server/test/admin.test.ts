@@ -44,6 +44,7 @@ vi.mock('../src/services/AdminService', () => ({
     userDetail: vi.fn(),
     signupsByDay: vi.fn(),
     ladderApps: vi.fn(),
+    appSource: vi.fn(),
   },
 }));
 vi.mock('../src/services/LadderService', () => ({
@@ -126,6 +127,7 @@ describe('admin gate', () => {
     '/api/admin/users/11111111-1111-1111-1111-111111111111',
     '/api/admin/signups',
     '/api/admin/ladder',
+    '/api/admin/apps/11111111-1111-1111-1111-111111111111',
   ];
 
   it.each(PATHS)(
@@ -418,5 +420,53 @@ describe('GET /api/admin/ladder', () => {
       'stale-owner': 1,
       unknown: 1,
     });
+  });
+});
+
+describe('GET /api/admin/apps/:appId', () => {
+  const APP_ID = '33333333-3333-3333-3333-333333333333';
+  const OWNER = '44444444-4444-4444-4444-444444444444';
+
+  it('returns the app with its source and logs who read whose app', async () => {
+    vi.mocked(adminService.appSource).mockResolvedValue({
+      id: APP_ID,
+      name: 'Slowpoke',
+      userId: OWNER,
+      ownerName: 'Bob',
+      ownerEmail: 'bob@example.com',
+      createdTimestamp: null,
+      updatedTimestamp: null,
+      deleted: false,
+      isPublic: false,
+      broken: false,
+      rating: 1500,
+      ratingGames: 0,
+      ratingWins: 0,
+      source: 'bot.on(Event.TICK, () => {})',
+    });
+    const info = vi.spyOn(logger, 'info');
+    const res = await asAdmin(`/api/admin/apps/${APP_ID}`);
+    expect(res.status).toBe(200);
+    expect(res.body.source).toBe('bot.on(Event.TICK, () => {})');
+    expect(adminService.appSource).toHaveBeenCalledWith(APP_ID);
+    expect(info).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'admin.source_view',
+        adminUserId: 'admin-id',
+        appId: APP_ID,
+        ownerUserId: OWNER,
+      }),
+      expect.any(String)
+    );
+    info.mockRestore();
+  });
+
+  it('404s an unknown app, and a malformed id without querying', async () => {
+    vi.mocked(adminService.appSource).mockReset();
+    vi.mocked(adminService.appSource).mockResolvedValue(undefined);
+    expect((await asAdmin(`/api/admin/apps/${APP_ID}`)).status).toBe(404);
+    vi.mocked(adminService.appSource).mockClear();
+    expect((await asAdmin('/api/admin/apps/not-a-uuid')).status).toBe(404);
+    expect(adminService.appSource).not.toHaveBeenCalled();
   });
 });

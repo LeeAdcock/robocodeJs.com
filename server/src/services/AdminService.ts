@@ -7,10 +7,13 @@ import { STARTER_SOURCES } from '../util/starterBots';
 // instances, unlike the in-memory arena state.
 //
 // Rules every query here follows:
-// - **No secrets or source leave this file.** App source is only ever compared
-//   in SQL (against the starter seeds, or the empty string) and comes back as a
-//   boolean, never as text. Token hashes and OAuth client secrets are never
-//   selected; a client's display name is picked out of its info JSON here.
+// - **No secrets leave this file, and source leaves it in one place only.**
+//   Everywhere but `appSource`, app source is only compared in SQL (against
+//   the starter seeds, or the empty string) and comes back as a boolean.
+//   `appSource` is the single deliberate exception: it returns one app's text
+//   for the audited GET /api/admin/apps/:appId route, which logs every read.
+//   Token hashes and OAuth client secrets are never selected; a client's
+//   display name is picked out of its info JSON here.
 // - **The demo account is excluded.** It's the shared anonymous /api/demo user,
 //   not a person, and would skew every count.
 // - **pg-mem portable**: plain COUNT / SUM(CASE…) / GROUP BY. No FILTER, window
@@ -98,6 +101,25 @@ export interface AdminUserDetail {
     createdTimestamp: string | null;
     expiresAt: string | null;
   }[];
+}
+
+// One app, source included, for the admin source viewer. Deleted apps are
+// returned too (flagged), since a fault worth debugging may outlive the app.
+export interface AdminAppSource {
+  id: string;
+  name: string | null;
+  userId: UserId;
+  ownerName: string | null;
+  ownerEmail: string | null;
+  createdTimestamp: string | null;
+  updatedTimestamp: string | null;
+  deleted: boolean;
+  isPublic: boolean;
+  broken: boolean;
+  rating: number;
+  ratingGames: number;
+  ratingWins: number;
+  source: string;
 }
 
 // Every non-deleted, non-demo app with what ladder eligibility depends on.
@@ -412,6 +434,43 @@ class AdminService {
       ratingGames: num(r.ratingGames),
       ratingWins: num(r.ratingWins),
     }));
+  };
+
+  // The only query here that returns source text (see the rules above). Only
+  // GET /api/admin/apps/:appId calls it, and that route logs every read.
+  appSource = async (appId: string): Promise<AdminAppSource | undefined> => {
+    const res = await pool.query({
+      text: `SELECT app.id as "id", app.name as "name", app.userId as "userId",
+               account.name as "ownerName", account.email as "ownerEmail",
+               app.createdTimestamp as "createdTimestamp",
+               app.updatedTimestamp as "updatedTimestamp",
+               COALESCE(app.deleted, false) as "deleted",
+               COALESCE(app.isPublic, false) as "isPublic",
+               COALESCE(app.broken, false) as "broken",
+               app.rating as "rating", app.ratingGames as "ratingGames",
+               app.ratingWins as "ratingWins", app.source as "source"
+             FROM app LEFT JOIN account ON account.id = app.userId
+             WHERE app.id = $1`,
+      values: [appId],
+    });
+    const r = res.rows[0];
+    if (!r) return undefined;
+    return {
+      id: String(r.id),
+      name: (r.name as string | null) ?? null,
+      userId: String(r.userId),
+      ownerName: (r.ownerName as string | null) ?? null,
+      ownerEmail: (r.ownerEmail as string | null) ?? null,
+      createdTimestamp: iso(r.createdTimestamp),
+      updatedTimestamp: iso(r.updatedTimestamp),
+      deleted: r.deleted === true,
+      isPublic: r.isPublic === true,
+      broken: r.broken === true,
+      rating: Math.round(num(r.rating)),
+      ratingGames: num(r.ratingGames),
+      ratingWins: num(r.ratingWins),
+      source: (r.source as string | null) ?? '',
+    };
   };
 }
 

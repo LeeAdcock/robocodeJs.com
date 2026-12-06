@@ -12,8 +12,8 @@ import { Badge, DailyBars, Section, Status } from './adminParts';
 
 // Users: a searchable, filterable list, and a per-user detail view. All state
 // lives in the URL (?user=, ?q=, ?filter=, ?sort=, ?page=) so a view can be
-// linked to and the back button works. Detail is metadata only; the server
-// never sends app source.
+// linked to and the back button works. Detail is metadata only; each app links
+// to the Apps tab, whose source view is logged server-side.
 
 const PAGE_SIZE = 50;
 
@@ -334,7 +334,7 @@ function UserDetailBody({ detail }: { detail: AdminUserDetail }) {
 
       <Section
         title={`Apps (${detail.apps.length})`}
-        note="Metadata only; source is never shown here."
+        note="Open an app to read its source (each view is logged)."
       >
         <div className="admin-table-wrap">
           <table className="admin-table">
@@ -351,7 +351,9 @@ function UserDetailBody({ detail }: { detail: AdminUserDetail }) {
               {detail.apps.map((app) => (
                 <tr key={app.id}>
                   <td>
-                    {app.name ?? '(unnamed)'}
+                    <Link to={`/admin?tab=apps&app=${app.id}`}>
+                      {app.name ?? '(unnamed)'}
+                    </Link>
                     {app.starter && <Badge>starter</Badge>}
                     {app.empty && <Badge>empty</Badge>}
                     {app.broken && <Badge warn>broken</Badge>}
