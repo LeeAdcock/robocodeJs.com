@@ -859,7 +859,7 @@ export default class Environment {
 
   // A sustained slow arena (EMA tick time over ARENA_SLOW_TICK_MS, default 1 s)
   // logs event=arena.slow at most once a minute, which the
-  // robocodejs-arena-slow alarm counts (cloudwatch-ops-alarms.config): ~5 in 5
+  // robocodejs-arena-slow alarm counts (pending, GitHub #519): ~5 in 5
   // minutes means an arena has stayed slow that long. The per-tick budget faults
   // a slow APP; this catches slowness it doesn't (host contention, many apps).
   private maybeLogSlow = () => {
