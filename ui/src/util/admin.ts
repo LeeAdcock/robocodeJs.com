@@ -32,17 +32,32 @@ export const adminGet = async <T>(
   return res.data as T;
 };
 
+// POST to an admin endpoint (the panel's few audited writes), with the same
+// JSON-only rule as adminGet.
+export const adminPost = async <T>(path: string): Promise<T> => {
+  const res = await axios.post(path);
+  if (!isJsonObject(res?.data)) throw new Error('Not an admin response');
+  return res.data as T;
+};
+
 // Loads an admin endpoint, optionally re-polling, and refetches when `key`
 // (e.g. a serialized query) changes. Keeps the last good data while refreshing.
 export const useAdminData = <T>(
   path: string | null,
   params?: Record<string, string | number>,
   refreshMs?: number
-): { data: T | null; error: string | null; loading: boolean } => {
+): {
+  data: T | null;
+  error: string | null;
+  loading: boolean;
+  reload: () => void;
+} => {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const key = JSON.stringify([path, params]);
+  // Bumped by reload() to refetch after a write.
+  const [nonce, setNonce] = useState(0);
+  const key = JSON.stringify([path, params, nonce]);
 
   useEffect(() => {
     if (!path) return;
@@ -73,7 +88,7 @@ export const useAdminData = <T>(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, refreshMs]);
 
-  return { data, error, loading };
+  return { data, error, loading, reload: () => setNonce((n) => n + 1) };
 };
 
 // "3 min ago", "5 d ago". `now` is injectable for tests.

@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Button, Form } from 'react-bootstrap';
-import type { AdminAppSource } from '../../types/admin';
-import { formatDate, timeAgo, useAdminData } from '../../util/admin';
+import type { AdminAppResetResult, AdminAppSource } from '../../types/admin';
+import { adminPost, formatDate, timeAgo, useAdminData } from '../../util/admin';
 import SampleEditor from '../sample/sampleEditor';
 import {
   EDITOR_FONT_DEFAULT,
@@ -65,11 +65,43 @@ export default function AppsTab() {
 }
 
 function AppDetail({ appId }: { appId: string }) {
-  const { data, error, loading } = useAdminData<AdminAppSource>(
+  const { data, error, loading, reload } = useAdminData<AdminAppSource>(
     `/api/admin/apps/${encodeURIComponent(appId)}`
   );
   const [, setParams] = useSearchParams();
   const [fontSize, setFontSize] = useState(EDITOR_FONT_DEFAULT);
+  const [resetting, setResetting] = useState(false);
+  const [resetMsg, setResetMsg] = useState<string | null>(null);
+  useEffect(() => setResetMsg(null), [appId]);
+
+  // Put the app back in play on the ladder without an edit: clears `broken`
+  // and its recorded matches (which is what saturates its pairings). For when
+  // the engine, not the app, was at fault. Audited server-side.
+  const reset = async () => {
+    if (
+      !window.confirm(
+        'Reset this app’s ladder status? This clears the broken flag and ' +
+          'deletes its recorded ladder matches so it can be matched again. ' +
+          'Its rating is kept.'
+      )
+    )
+      return;
+    setResetting(true);
+    setResetMsg(null);
+    try {
+      const r = await adminPost<AdminAppResetResult>(
+        `/api/admin/apps/${encodeURIComponent(appId)}/reset`
+      );
+      setResetMsg(
+        `Reset: ${r.wasBroken ? 'cleared broken, ' : ''}removed ${r.matchesCleared} recorded ${r.matchesCleared === 1 ? 'match' : 'matches'}.`
+      );
+      reload();
+    } catch {
+      setResetMsg('Reset failed.');
+    } finally {
+      setResetting(false);
+    }
+  };
 
   return (
     <>
@@ -101,8 +133,23 @@ function AppDetail({ appId }: { appId: string }) {
               : 'unrated'}
           </p>
           <p className="admin-note">
-            <code>{data.id}</code>
+            <code>{data.id}</code> · {data.ladderMatches} recorded ladder{' '}
+            {data.ladderMatches === 1 ? 'match' : 'matches'}
           </p>
+          {!data.deleted && (
+            <div className="admin-controls">
+              <Button
+                size="sm"
+                variant="outline-danger"
+                disabled={resetting}
+                onClick={() => void reset()}
+                title="Clear the broken flag and this app’s recorded ladder matches, so it can play again without an edit"
+              >
+                {resetting ? 'Resetting…' : 'Reset ladder status'}
+              </Button>
+              {resetMsg && <span className="admin-note">{resetMsg}</span>}
+            </div>
+          )}
           {data.source === '' ? (
             <p>This app has no source.</p>
           ) : (

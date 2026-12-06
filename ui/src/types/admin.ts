@@ -156,5 +156,14 @@ export interface AdminAppSource {
   rating: number;
   ratingGames: number;
   ratingWins: number;
+  ladderMatches: number;
   source: string;
+}
+
+// POST /api/admin/apps/:appId/reset
+export interface AdminAppResetResult {
+  appId: string;
+  userId: string;
+  wasBroken: boolean;
+  matchesCleared: number;
 }

@@ -278,4 +278,34 @@ describe('AdminService (pg-mem)', () => {
       unrated: 0,
     });
   });
+
+  it('resetAppLadder() clears broken and the app’s match history, keeping its rating', async () => {
+    // outcomesSince above left four app(1)-vs-app(4) rows; app(1) is broken.
+    const before = await adminService.appSource(app(1));
+    expect(before).toMatchObject({ broken: true, ladderMatches: 4 });
+
+    expect(await adminService.resetAppLadder(app(1))).toEqual({
+      appId: app(1),
+      userId: ALICE,
+      wasBroken: true,
+      matchesCleared: 4,
+    });
+    const after = await adminService.appSource(app(1));
+    expect(after).toMatchObject({
+      broken: false,
+      ladderMatches: 0,
+      rating: before!.rating,
+      ratingGames: before!.ratingGames,
+      // Not an edit: the "code changed" timestamp is untouched.
+      updatedTimestamp: before!.updatedTimestamp,
+    });
+    // The opponent's history went with it (it was the same rows).
+    expect((await adminService.appSource(app(4)))!.ladderMatches).toBe(0);
+
+    // Deleted and unknown apps are refused.
+    expect(await adminService.resetAppLadder(app(3))).toBeUndefined();
+    expect(
+      await adminService.resetAppLadder('dddddddd-0000-0000-0000-000000000000')
+    ).toBeUndefined();
+  });
 });

@@ -45,6 +45,7 @@ vi.mock('../src/services/AdminService', () => ({
     signupsByDay: vi.fn(),
     ladderApps: vi.fn(),
     appSource: vi.fn(),
+    resetAppLadder: vi.fn(),
   },
 }));
 vi.mock('../src/services/LadderService', () => ({
@@ -442,6 +443,7 @@ describe('GET /api/admin/apps/:appId', () => {
       rating: 1500,
       ratingGames: 0,
       ratingWins: 0,
+      ladderMatches: 62,
       source: 'bot.on(Event.TICK, () => {})',
     });
     const info = vi.spyOn(logger, 'info');
@@ -468,5 +470,68 @@ describe('GET /api/admin/apps/:appId', () => {
     vi.mocked(adminService.appSource).mockClear();
     expect((await asAdmin('/api/admin/apps/not-a-uuid')).status).toBe(404);
     expect(adminService.appSource).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /api/admin/apps/:appId/reset', () => {
+  const APP_ID = '33333333-3333-3333-3333-333333333333';
+  const OWNER = '44444444-4444-4444-4444-444444444444';
+  const post = (path: string, cookie?: string) => {
+    const r = request(server).post(path);
+    return cookie ? r.set('Cookie', cookie) : r;
+  };
+
+  it('is invisible to anonymous callers and non-admins, and never runs for them', async () => {
+    vi.mocked(adminService.resetAppLadder).mockClear();
+    for (const cookie of [undefined, 'auth=user-token']) {
+      const res = await post(`/api/admin/apps/${APP_ID}/reset`, cookie);
+      expect(res.text).toBe(FALLBACK);
+    }
+    expect(adminService.resetAppLadder).not.toHaveBeenCalled();
+  });
+
+  it('resets the app and logs an audit line', async () => {
+    vi.mocked(adminService.resetAppLadder).mockResolvedValue({
+      appId: APP_ID,
+      userId: OWNER,
+      wasBroken: false,
+      matchesCleared: 62,
+    });
+    const info = vi.spyOn(logger, 'info');
+    const res = await post(
+      `/api/admin/apps/${APP_ID}/reset`,
+      'auth=admin-token'
+    );
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      appId: APP_ID,
+      userId: OWNER,
+      wasBroken: false,
+      matchesCleared: 62,
+    });
+    expect(info).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'admin.app_reset',
+        adminUserId: 'admin-id',
+        appId: APP_ID,
+        ownerUserId: OWNER,
+        matchesCleared: 62,
+      }),
+      expect.any(String)
+    );
+    info.mockRestore();
+  });
+
+  it('404s an unknown or deleted app, and a malformed id without touching the db', async () => {
+    vi.mocked(adminService.resetAppLadder).mockReset();
+    vi.mocked(adminService.resetAppLadder).mockResolvedValue(undefined);
+    expect(
+      (await post(`/api/admin/apps/${APP_ID}/reset`, 'auth=admin-token')).status
+    ).toBe(404);
+    vi.mocked(adminService.resetAppLadder).mockClear();
+    expect(
+      (await post('/api/admin/apps/nope/reset', 'auth=admin-token')).status
+    ).toBe(404);
+    expect(adminService.resetAppLadder).not.toHaveBeenCalled();
   });
 });

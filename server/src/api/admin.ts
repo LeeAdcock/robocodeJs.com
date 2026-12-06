@@ -12,7 +12,8 @@ import { MAX_APPS_PER_USER, MAX_ARENAS_PER_USER } from '../util/limits';
 import { logger, LogEvent } from '../util/logger';
 
 // The admin control panel's API (GitHub #469), backing the UI's /admin page.
-// Read-only. One route returns app source (GET /api/admin/apps/:appId, for
+// Read-only except one audited write, POST /api/admin/apps/:appId/reset (put
+// an app back in play on the ladder without an edit). One route returns app source (GET /api/admin/apps/:appId, for
 // debugging faults seen in the logs); every call to it is logged as
 // admin.source_view. Every route sits behind auth(false) + requireAdmin, which sends
 // anyone who isn't an admin out of this router entirely (see
@@ -329,6 +330,39 @@ router.get(
       'admin viewed app source'
     );
     res.json(app);
+  })
+);
+
+// Reset an app's ladder status: clear `broken` and delete its recorded
+// matches so every saturated pairing re-opens, keeping its rating. For when the
+// engine, not the app, caused its timeouts/crashes (GitHub #507), so the owner
+// doesn't have to make a meaningless edit. CSRF: the auth cookie is
+// SameSite=lax, so a cross-site POST arrives without it and falls through the
+// admin gate like any non-admin request.
+router.post(
+  '/api/admin/apps/:appId/reset',
+  handle(async (req, res) => {
+    const appId = String(req.params.appId);
+    const result = isUuid(appId)
+      ? await adminService.resetAppLadder(appId)
+      : undefined;
+    if (!result) {
+      res.status(404).json({ error: 'No such app' });
+      return;
+    }
+    const admin = (req as Request & { user?: { getId(): string } }).user;
+    logger.info(
+      {
+        event: LogEvent.ADMIN_APP_RESET,
+        adminUserId: admin?.getId(),
+        appId: result.appId,
+        ownerUserId: result.userId,
+        wasBroken: result.wasBroken,
+        matchesCleared: result.matchesCleared,
+      },
+      'admin reset app ladder status'
+    );
+    res.json(result);
   })
 );
 

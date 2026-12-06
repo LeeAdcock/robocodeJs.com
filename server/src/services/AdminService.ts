@@ -1,6 +1,7 @@
 import pool from '../util/db';
 import { DEMO_USER_ID, UserId } from '../types/user';
 import { STARTER_SOURCES } from '../util/starterBots';
+import rankedMatchService from './RankedMatchService';
 
 // Read-only queries behind the admin control panel (GitHub #469). Everything
 // here reports on the whole platform from the database, so it is global across
@@ -12,6 +13,7 @@ import { STARTER_SOURCES } from '../util/starterBots';
 //   the starter seeds, or the empty string) and comes back as a boolean.
 //   `appSource` is the single deliberate exception: it returns one app's text
 //   for the audited GET /api/admin/apps/:appId route, which logs every read.
+// - **Read-only, with one exception:** `resetAppLadder` (audited, POST).
 //   Token hashes and OAuth client secrets are never selected; a client's
 //   display name is picked out of its info JSON here.
 // - **The demo account is excluded.** It's the shared anonymous /api/demo user,
@@ -119,7 +121,17 @@ export interface AdminAppSource {
   rating: number;
   ratingGames: number;
   ratingWins: number;
+  // Recorded ladder matches involving this app (its head-to-head history,
+  // which is what pair saturation counts).
+  ladderMatches: number;
   source: string;
+}
+
+export interface AdminAppResetResult {
+  appId: string;
+  userId: UserId;
+  wasBroken: boolean;
+  matchesCleared: number;
 }
 
 // Every non-deleted, non-demo app with what ladder eligibility depends on.
@@ -455,6 +467,10 @@ class AdminService {
     });
     const r = res.rows[0];
     if (!r) return undefined;
+    const matches = await pool.query({
+      text: 'SELECT COUNT(*)::int as "n" FROM ranked_match WHERE appA=$1 OR appB=$1',
+      values: [appId],
+    });
     return {
       id: String(r.id),
       name: (r.name as string | null) ?? null,
@@ -469,7 +485,38 @@ class AdminService {
       rating: Math.round(num(r.rating)),
       ratingGames: num(r.ratingGames),
       ratingWins: num(r.ratingWins),
+      ladderMatches: num(matches.rows[0]?.n),
       source: (r.source as string | null) ?? '',
+    };
+  };
+
+  // The panel's one write: put an app back in play on the ladder (and so in
+  // tournaments, which rank by ladder rating) WITHOUT an edit — for when the
+  // engine, not the app, was at fault. Clears `broken` and deletes the app's
+  // recorded matches, which re-opens every pairing the cap had saturated.
+  // Rating and game counts are kept. Does NOT touch updatedTimestamp: that is
+  // the "code changed" signal (saturation cutoff, 3-month activity gate).
+  // Deleted apps are refused (undefined) — they can't play anyway.
+  resetAppLadder = async (
+    appId: string
+  ): Promise<AdminAppResetResult | undefined> => {
+    const res = await pool.query({
+      text: `SELECT userId as "userId", COALESCE(broken, false) as "broken"
+             FROM app WHERE id = $1 AND NOT deleted`,
+      values: [appId],
+    });
+    const r = res.rows[0];
+    if (!r) return undefined;
+    await pool.query({
+      text: 'UPDATE app SET broken=false WHERE id=$1',
+      values: [appId],
+    });
+    const matchesCleared = await rankedMatchService.deleteForApp(appId);
+    return {
+      appId,
+      userId: String(r.userId),
+      wasBroken: r.broken === true,
+      matchesCleared,
     };
   };
 }

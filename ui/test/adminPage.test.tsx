@@ -9,7 +9,7 @@ import {
 } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 
-vi.mock('axios', () => ({ default: { get: vi.fn() } }));
+vi.mock('axios', () => ({ default: { get: vi.fn(), post: vi.fn() } }));
 import axios from 'axios';
 import AdminPage from '../src/page/admin/adminPage';
 import { fetchIsAdmin, timeAgo } from '../src/util/admin';
@@ -170,6 +170,7 @@ const LADDER = {
 };
 
 const get = vi.mocked(axios.get);
+const post = vi.mocked(axios.post);
 
 // Route each admin endpoint to a fixture; `admin` decides what /me returns.
 const serve = (admin: 'json' | 'shell' | 'error') =>
@@ -210,6 +211,7 @@ const APP_SOURCE = {
   rating: 1500,
   ratingGames: 0,
   ratingWins: 0,
+  ladderMatches: 62,
   source: 'bot.on(Event.TICK, () => { while (true) {} });',
 };
 
@@ -240,6 +242,7 @@ const renderAt = (path: string) =>
 // and mockReset() returns the mock itself.
 beforeEach(() => {
   get.mockReset();
+  post.mockReset();
 });
 afterEach(cleanup);
 
@@ -351,6 +354,61 @@ describe('AdminPage tabs', () => {
     await waitFor(() =>
       expect(location).toBe(`?tab=users&user=${USER_ROW.id}`)
     );
+  });
+
+  it('resets an app’s ladder status after confirming, then reloads it', async () => {
+    serve('json');
+    const json = get.getMockImplementation()!;
+    let matches = 62;
+    get.mockImplementation((async (url: string, cfg?: unknown) =>
+      url.startsWith('/api/admin/apps/')
+        ? { data: { ...APP_SOURCE, deleted: false, ladderMatches: matches } }
+        : json(url, cfg as never)) as never);
+    post.mockImplementation((async () => {
+      matches = 0;
+      return {
+        data: {
+          appId: APP_ID,
+          userId: USER_ROW.id,
+          wasBroken: false,
+          matchesCleared: 62,
+        },
+      };
+    }) as never);
+    const confirm = vi.spyOn(window, 'confirm');
+
+    renderAt(`/admin?tab=apps&app=${APP_ID}`);
+    const button = await screen.findByRole('button', {
+      name: 'Reset ladder status',
+    });
+    expect(
+      screen.getByText('62 recorded ladder', { exact: false })
+    ).toBeTruthy();
+
+    // Declining does nothing.
+    confirm.mockReturnValueOnce(false);
+    fireEvent.click(button);
+    expect(post).not.toHaveBeenCalled();
+
+    confirm.mockReturnValueOnce(true);
+    fireEvent.click(button);
+    expect(
+      await screen.findByText('Reset: removed 62 recorded matches.')
+    ).toBeTruthy();
+    expect(post).toHaveBeenCalledWith(`/api/admin/apps/${APP_ID}/reset`);
+    expect(
+      await screen.findByText('0 recorded ladder', { exact: false })
+    ).toBeTruthy();
+    confirm.mockRestore();
+  });
+
+  it('hides the reset for a deleted app', async () => {
+    serve('json');
+    renderAt(`/admin?tab=apps&app=${APP_ID}`);
+    expect(await screen.findByText('Slowpoke')).toBeTruthy();
+    expect(
+      screen.queryByRole('button', { name: 'Reset ladder status' })
+    ).toBeNull();
   });
 
   it('renders the signups chart with a table fallback', async () => {
