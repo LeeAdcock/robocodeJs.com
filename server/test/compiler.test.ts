@@ -1332,3 +1332,148 @@ describe('Bot.setName — persistence safety net', () => {
     }
   });
 });
+
+describe('compiler — per-tick getter cache (GitHub #507)', () => {
+  let ctx: ReturnType<typeof makeCompiledBot>;
+  let gen: number;
+
+  beforeEach(() => {
+    ctx = makeCompiledBot();
+    gen = 1;
+    // Opt this stub into the cache: the host generation the sandbox keys on.
+    (ctx.env as unknown as { getStateGen: () => number }).getStateGen = () =>
+      gen;
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    ctx.proc.dispose();
+  });
+
+  const waitFor = async (expr: string) => {
+    const deadline = Date.now() + 8000;
+    while (ctx.read(expr) === undefined && Date.now() < deadline)
+      await new Promise((r) => setTimeout(r, 10));
+    return ctx.read(expr);
+  };
+
+  // A TICK handler that hammers every cached getter, as the #507 bot did.
+  const HAMMER = `
+    clock.on(Event.TICK, () => {
+      let r
+      for (let i = 0; i < 200; i++)
+        r = [bot.getX(), bot.getY(), bot.getOrientation(), bot.getSpeed(),
+             bot.getHealth(), bot.turret.getOrientation(),
+             bot.radar.getOrientation(), clock.getTime()]
+      globalThis.out = r
+    })
+  `;
+  const fireTick = async () => {
+    ctx.run('globalThis.out = undefined');
+    ctx.bot.handlers[Event.TICK]();
+    return (await waitFor('globalThis.out')) as number[];
+  };
+
+  it('fetches host state once per bot per tick, however many getters run', async () => {
+    const getX = vi.spyOn(ctx.bot, 'getX');
+    ctx.run(HAMMER);
+
+    const first = await fireTick();
+    // 1,600 getter calls in the handler, one host fetch.
+    expect(getX).toHaveBeenCalledTimes(1);
+    expect(first).toEqual([
+      100,
+      200,
+      ctx.read('bot.getOrientation()'),
+      0,
+      ctx.bot.health,
+      ctx.bot.turret.orientation,
+      ctx.bot.turret.radar.orientation,
+      42,
+    ]);
+
+    // Next tick: physics moved the bot. A new generation refetches.
+    ctx.bot.x = 150;
+    ctx.bot.health = 60;
+    ctx.setTime(43);
+    gen = 2;
+    const second = await fireTick();
+    expect(getX).toHaveBeenCalledTimes(2);
+    expect(second[0]).toBe(150);
+    expect(second[4]).toBe(60);
+    expect(second[7]).toBe(43);
+  });
+
+  it('returns exactly the live values: cached reads match uncached ones', async () => {
+    ctx.run(HAMMER);
+    ctx.bot.x = 321;
+    ctx.bot.y = 123;
+    ctx.bot.orientation = 90;
+    ctx.bot.speed = 3;
+    const cached = await fireTick();
+    // Same handler with the cache disabled (no generation → every read live).
+    (ctx.env as unknown as { getStateGen?: unknown }).getStateGen = undefined;
+    const live = await fireTick();
+    expect(cached).toEqual(live);
+  });
+
+  it('never serves the cache to a script (re)load, which can overlap a later tick', async () => {
+    ctx.run(HAMMER);
+    await fireTick(); // caches x=100 in generation 1
+    // The host moves on without a tracked entry telling the sandbox (a live
+    // save racing the next tick): the load must read the live value.
+    ctx.bot.x = 300;
+    vi.spyOn(appService, 'get').mockResolvedValue({
+      getSource: () => 'globalThis.loadX = bot.getX();',
+    } as unknown as Awaited<ReturnType<typeof appService.get>>);
+    await compiler.execute(ctx.proc, ctx.bot);
+    expect(ctx.bot.appCrashed).toBeFalsy();
+    expect(ctx.read('globalThis.loadX')).toBe(300);
+  });
+
+  it('keeps load-error line numbers exactly as before the cache marker line', async () => {
+    // The marker line sits at "line 0" (lineOffset -1), so a syntax error on
+    // the author's line 3 col 1 is still reported as 3:1 — which is also what
+    // the VS Code extension's line-1 column adjustment relies on.
+    const errors: string[] = [];
+    vi.spyOn(ctx.bot.logger, 'error').mockImplementation(((m: string) => {
+      errors.push(String(m));
+    }) as never);
+    vi.spyOn(appService, 'get').mockResolvedValue({
+      getSource: () => 'const a = 1;\nconst b = 2;\nlet = = 3;\n',
+    } as unknown as Awaited<ReturnType<typeof appService.get>>);
+    await compiler.execute(ctx.proc, ctx.bot);
+    expect(errors.join('\n')).toContain('[<isolated-vm>:3:1]');
+  });
+
+  // Sandbox security contract additions for the cache.
+  it('exposes no raw state native, and the cache entry points cannot be replaced', () => {
+    for (const name of [
+      '_bot_state',
+      '_clock_getTime',
+      '_bot_getX',
+      '_bot_getY',
+      '_bot_getHealth',
+      '_bot_getSpeed',
+      '_bot_getOrientation',
+      '_bot_turret_getOrientation',
+      '_bot_radar_getOrientation',
+    ])
+      expect(ctx.read(`typeof ${name}`), name).toBe('undefined');
+    for (const name of ['__enterTick', '__enterUntracked', '__botState']) {
+      expect(
+        ctx.read(
+          `(() => { const d = Object.getOwnPropertyDescriptor(globalThis, '${name}'); return [d.writable, d.configurable] })()`
+        ),
+        name
+      ).toEqual([false, false]);
+      ctx.run(`try { globalThis.${name} = () => 0 } catch (e) {}`);
+      expect(ctx.read(`typeof ${name}`)).toBe('function');
+    }
+    // What the cache hands out is a copied plain object, not a host reference.
+    expect(
+      ctx.read(
+        'Object.getPrototypeOf(__botState()) === Object.prototype && typeof __botState().x'
+      )
+    ).toBe('number');
+  });
+});
