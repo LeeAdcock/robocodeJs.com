@@ -191,8 +191,27 @@ const serve = (admin: 'json' | 'shell' | 'error') =>
       };
     if (url.startsWith('/api/admin/users/')) return { data: DETAIL };
     if (url === '/api/admin/ladder') return { data: LADDER };
+    if (url.startsWith('/api/admin/apps/')) return { data: APP_SOURCE };
     throw new Error(`unexpected ${url}`);
   }) as never);
+
+const APP_ID = 'bbbbbbbb-0000-0000-0000-000000000001';
+const APP_SOURCE = {
+  id: APP_ID,
+  name: 'Slowpoke',
+  userId: USER_ROW.id,
+  ownerName: 'Ada Lovelace',
+  ownerEmail: 'ada@example.com',
+  createdTimestamp: ago(1000),
+  updatedTimestamp: ago(1000),
+  deleted: true,
+  isPublic: false,
+  broken: false,
+  rating: 1500,
+  ratingGames: 0,
+  ratingWins: 0,
+  source: 'bot.on(Event.TICK, () => { while (true) {} });',
+};
 
 let location = '';
 function LocationProbe() {
@@ -295,9 +314,10 @@ describe('AdminPage tabs', () => {
     expect(await screen.findByText('Crusher')).toBeTruthy();
     expect(screen.getByText('broken')).toBeTruthy();
     expect(screen.getByText('VS Code')).toBeTruthy();
+    // Each app links to the Apps tab's (audited) source view.
     expect(
-      screen.getByText('Source is never shown here.', { exact: false })
-    ).toBeTruthy();
+      screen.getByRole('link', { name: 'Crusher' }).getAttribute('href')
+    ).toBe('/admin?tab=apps&app=a1');
     expect(get).toHaveBeenCalledWith(`/api/admin/users/${USER_ROW.id}`, {
       params: undefined,
     });
@@ -307,6 +327,30 @@ describe('AdminPage tabs', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '← All users' }));
     expect(await screen.findByText('Accounts')).toBeTruthy();
+  });
+
+  it('looks up an app by id and shows its owner and source', async () => {
+    serve('json');
+    renderAt('/admin?tab=apps');
+    const box = await screen.findByLabelText('App id');
+    const open = screen.getByRole('button', { name: 'Open' });
+    expect(open.hasAttribute('disabled')).toBe(true);
+    fireEvent.change(box, { target: { value: `  ${APP_ID.toUpperCase()} ` } });
+    fireEvent.click(open);
+
+    expect(await screen.findByText('Slowpoke')).toBeTruthy();
+    expect(location).toBe(`?tab=apps&app=${APP_ID}`);
+    expect(get).toHaveBeenCalledWith(`/api/admin/apps/${APP_ID}`, {
+      params: undefined,
+    });
+    expect(screen.getByText('deleted')).toBeTruthy();
+    expect(screen.getByText('unrated', { exact: false })).toBeTruthy();
+
+    // The owner link jumps to that user's detail on the Users tab.
+    fireEvent.click(screen.getByRole('link', { name: 'Ada Lovelace' }));
+    await waitFor(() =>
+      expect(location).toBe(`?tab=users&user=${USER_ROW.id}`)
+    );
   });
 
   it('renders the signups chart with a table fallback', async () => {

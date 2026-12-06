@@ -140,3 +140,21 @@ export interface AdminLadder {
     })[];
   };
 }
+
+// GET /api/admin/apps/:appId — one app with its source (admin source viewer).
+export interface AdminAppSource {
+  id: string;
+  name: string | null;
+  userId: string;
+  ownerName: string | null;
+  ownerEmail: string | null;
+  createdTimestamp: string | null;
+  updatedTimestamp: string | null;
+  deleted: boolean;
+  isPublic: boolean;
+  broken: boolean;
+  rating: number;
+  ratingGames: number;
+  ratingWins: number;
+  source: string;
+}

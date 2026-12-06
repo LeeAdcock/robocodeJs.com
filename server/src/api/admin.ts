@@ -12,7 +12,9 @@ import { MAX_APPS_PER_USER, MAX_ARENAS_PER_USER } from '../util/limits';
 import { logger, LogEvent } from '../util/logger';
 
 // The admin control panel's API (GitHub #469), backing the UI's /admin page.
-// Read-only. Every route sits behind auth(false) + requireAdmin, which sends
+// Read-only. One route returns app source (GET /api/admin/apps/:appId, for
+// debugging faults seen in the logs); every call to it is logged as
+// admin.source_view. Every route sits behind auth(false) + requireAdmin, which sends
 // anyone who isn't an admin out of this router entirely (see
 // middleware/admin.ts), so to a non-admin these paths behave exactly like
 // paths that don't exist. Cookie session only: auth never honours a bearer
@@ -300,6 +302,33 @@ router.get(
           .slice(0, 200),
       },
     });
+  })
+);
+
+// One app's metadata and source, for debugging a fault seen in the logs (the
+// logs carry appId). The only admin route that returns source, so every read
+// is logged as admin.source_view with who read whose app: owners are told in
+// the privacy policy that operators may read source to debug and moderate.
+router.get(
+  '/api/admin/apps/:appId',
+  handle(async (req, res) => {
+    const appId = String(req.params.appId);
+    const app = isUuid(appId) ? await adminService.appSource(appId) : undefined;
+    if (!app) {
+      res.status(404).json({ error: 'No such app' });
+      return;
+    }
+    const admin = (req as Request & { user?: { getId(): string } }).user;
+    logger.info(
+      {
+        event: LogEvent.ADMIN_SOURCE_VIEW,
+        adminUserId: admin?.getId(),
+        appId: app.id,
+        ownerUserId: app.userId,
+      },
+      'admin viewed app source'
+    );
+    res.json(app);
   })
 );
 

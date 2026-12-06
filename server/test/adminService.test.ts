@@ -31,7 +31,7 @@ beforeAll(async () => {
       lastActiveAt timestamp, createdTimestamp timestamp default CURRENT_TIMESTAMP);
     CREATE TABLE app (id UUID PRIMARY KEY, userId UUID, source text default '', name text,
       deleted boolean default false, rating real default 1500, ratingGames integer default 0,
-      ratingWins integer default 0, broken boolean default false,
+      ratingWins integer default 0, broken boolean default false, isPublic boolean default false,
       createdTimestamp timestamp default CURRENT_TIMESTAMP, updatedTimestamp timestamp default CURRENT_TIMESTAMP);
     CREATE TABLE arena (id UUID PRIMARY KEY, userId UUID, createdTimestamp timestamp default CURRENT_TIMESTAMP);
     CREATE TABLE arena_member (arenaId UUID, appId UUID, enabled BOOLEAN NOT NULL DEFAULT true,
@@ -225,6 +225,30 @@ describe('AdminService (pg-mem)', () => {
     // Bob was never active, so his signup stands in for activity.
     expect(byName['Bob/Seed'].ownerActiveAt).toBe(daysAgo(1.5).toISOString());
     expect(JSON.stringify(apps)).not.toContain('// my code');
+  });
+
+  it('appSource() returns one app with its source and owner, deleted ones included', async () => {
+    const mine = await adminService.appSource(app(1));
+    expect(mine).toMatchObject({
+      id: app(1),
+      name: 'Mine',
+      userId: ALICE,
+      ownerName: 'Alice',
+      ownerEmail: 'alice@x',
+      deleted: false,
+      isPublic: false,
+      broken: true,
+      source: '// my code',
+      updatedTimestamp: daysAgo(2).toISOString(),
+    });
+    // A fault in the logs can outlive the app, so deleted apps stay readable.
+    expect(await adminService.appSource(app(3))).toMatchObject({
+      deleted: true,
+      source: '// x',
+    });
+    expect(
+      await adminService.appSource('dddddddd-0000-0000-0000-000000000000')
+    ).toBeUndefined();
   });
 
   it('outcomesSince() tells unrated matches from rated wins and draws', async () => {
