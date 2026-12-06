@@ -156,6 +156,20 @@ describe('compiler — bot API in a real isolate', () => {
     expect(ctx.read('clock.getTime()')).toBe(42);
   });
 
+  it('serves the arena size and bot id from inside the isolate, with no host call (GitHub #507)', () => {
+    // The size is fixed per arena, so it's copied in once at init. A native
+    // per-call getter made bots that read it in a loop take seconds per tick.
+    expect(ctx.read('typeof _arena_getWidth')).toBe('undefined');
+    expect(ctx.read('typeof _arena_getHeight')).toBe('undefined');
+    expect(ctx.read('typeof _bot_getId')).toBe('undefined');
+    expect(ctx.read('bot.getId()')).toBe(ctx.bot.id);
+    expect(ctx.read('arena.getWidth() * arena.getHeight()')).toBe(750 * 600);
+    // The helpers built on the getters still bound the arena correctly.
+    expect(
+      ctx.read('arena.contains(750, 600) && !arena.contains(751, 0)')
+    ).toBe(true);
+  });
+
   // Determinism (R4): a bot must have no source of real wall-clock time or true
   // entropy, so a seeded match replays identically. Date is removed, and so is
   // Intl — otherwise Intl.DateTimeFormat().format() would leak the current time.
