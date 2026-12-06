@@ -208,6 +208,19 @@ class RankedMatchService {
       .then((res) => res?.rowCount ?? 0);
   };
 
+  // Every recorded match involving this app, either side — its whole
+  // head-to-head history, and so its pair saturation. Used by the admin "reset
+  // ladder status" action to let an app play again without an edit (e.g. after
+  // an engine fix made its old timeouts meaningless).
+  deleteForApp = (appId: AppId): Promise<number> => {
+    return pool
+      .query({
+        text: 'DELETE FROM ranked_match WHERE appA=$1 OR appB=$1',
+        values: [appId],
+      })
+      .then((res) => res?.rowCount ?? 0);
+  };
+
   record = (m: RankedMatchRecord): Promise<void> => {
     return pool
       .query({
