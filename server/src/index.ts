@@ -23,6 +23,10 @@ import { rootIconRouter } from './util/rootIcons';
 
 import auth from './middleware/auth';
 import securityHeaders from './middleware/securityHeaders';
+import {
+  canonicalHost,
+  canonicalHostEnabled,
+} from './middleware/canonicalHost';
 import { apiRateLimit, authRateLimit } from './middleware/rateLimit';
 import { isLocalDev } from './util/devMode';
 import { logger, LogEvent } from './util/logger';
@@ -75,6 +79,11 @@ app.use(
     },
   })
 );
+
+// Send any request on a non-canonical host (www., a raw IP, or someone else's
+// domain pointed at us) to the same path on PUBLIC_ORIGIN. Production only;
+// /health is exempt for the load balancer. See middleware/canonicalHost.ts.
+if (canonicalHostEnabled()) app.use(canonicalHost());
 
 app.use('/api', [
   // Bound request body sizes: JSON covers the auth credential and small
