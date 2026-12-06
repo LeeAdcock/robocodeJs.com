@@ -136,6 +136,13 @@ export default class Environment {
   public processes: Process[] = [];
   private arena: Arena;
   private clock: Clock = { time: 0 };
+  // Bumped whenever bot-observable state may change: at the start of every
+  // tick (before physics) and when bots are (re)placed. The sandbox keys its
+  // per-tick getter cache on it (compiler.ts, __botState): a cached value is
+  // only reused while the generation it was read in is still current. Monotonic
+  // for the Environment's life — unlike clock.time, which restart() resets, so
+  // a cached tick-5 value could otherwise be served after a restart's tick 5.
+  private stateGen = 0;
   public stoppedAt: Date = new Date();
   private emitter: EventEmitter = new EventEmitter();
   private running = false;
@@ -371,6 +378,7 @@ export default class Environment {
   // was disposed during execution" bot.fault.
   isLooping = () => this.looping;
   getTime = () => this.clock.time;
+  getStateGen = () => this.stateGen;
   getProcesses = () => this.processes;
   getAvgTickMs = () => this.avgTickMs;
   getArena = () => this.arena;
@@ -706,6 +714,9 @@ export default class Environment {
   // handlers and command settlements so the next tick never starts until every bot
   // has run — the guarantee that makes the sim deterministic at any speed.
   private tick = async (): Promise<void> => {
+    // New generation before anything moves: every getter value cached in the
+    // previous tick is now stale (see stateGen).
+    this.stateGen += 1;
     Simulation.run(this);
     this.clock.time = this.clock.time + 1;
 
@@ -849,6 +860,8 @@ export default class Environment {
   };
 
   async restart(): Promise<void> {
+    // Bots are about to be rebuilt and repositioned (see stateGen).
+    this.stateGen += 1;
     this.emitter.emit('event', {
       type: 'arenaRestart',
     });
@@ -1070,6 +1083,7 @@ export default class Environment {
   // and announce it to connected clients. Shared by addApp() and setBotCount();
   // restart() has its own placement path (fair symmetric spawn layout).
   private spawnBot(process: Process): Promise<unknown> {
+    this.stateGen += 1;
     const bot = new Bot(this, process);
     process.bots.push(bot);
 

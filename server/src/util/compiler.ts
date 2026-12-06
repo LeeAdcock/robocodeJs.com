@@ -217,6 +217,12 @@ function exposeVoid(
 // must be interpolated from the real host value — never re-typed as a literal, or
 // the sandbox's math and the physics silently drift apart. `num` is both the
 // convention marker and a guard: a NaN/Infinity would paste as broken source.
+// The host generation the per-tick getter cache keys on (see __botState in
+// init). Optional-called so lightweight test doubles without it simply get no
+// caching (undefined → every read goes to the host).
+const stateGenOf = (bot: Bot): number | undefined =>
+  (bot.env as { getStateGen?: () => number }).getStateGen?.();
+
 const num = (n: number): string => {
   if (!Number.isFinite(n)) throw new Error(`Non-finite isolate constant: ${n}`);
   return JSON.stringify(n);
@@ -224,13 +230,10 @@ const num = (n: number): string => {
 
 function exposeBotRadar(bot: Bot, isolate: ivm.Isolate) {
   const radar = bot.turret.radar;
-  exposeGetter(
-    bot,
-    isolate,
-    'bot.radar.getOrientation',
-    '_bot_radar_getOrientation',
-    () => radar.getOrientation()
-  );
+  // Physics-only value: served from the per-tick state cache (__botState).
+  isolate
+    .compileScriptSync(`bot.radar.getOrientation = () => __botState().ro`)
+    .runSync(bot.getContext(), {});
   exposeAsync1(
     bot,
     isolate,
@@ -286,13 +289,10 @@ function exposeBotRadar(bot: Bot, isolate: ivm.Isolate) {
 
 function exposeBotTurret(bot: Bot, isolate: ivm.Isolate) {
   const turret = bot.turret;
-  exposeGetter(
-    bot,
-    isolate,
-    'bot.turret.getOrientation',
-    '_bot_turret_getOrientation',
-    () => turret.getOrientation()
-  );
+  // Physics-only value: served from the per-tick state cache (__botState).
+  isolate
+    .compileScriptSync(`bot.turret.getOrientation = () => __botState().to`)
+    .runSync(bot.getContext(), {});
   exposeAsync1(
     bot,
     isolate,
@@ -371,7 +371,8 @@ function exposeBot(bot: Bot, isolate: ivm.Isolate) {
       bot.scope = {}
       const __handlers = {}
       bot.on = (event, handler) => { __handlers[event] = handler; _bot_register(event) }
-      globalThis.__dispatch = (event, jsonArgs, resolve, reject) => {
+      globalThis.__dispatch = (event, jsonArgs, resolve, reject, g) => {
+        __enterTick(g)
         const handler = __handlers[event]
         if (!handler) { resolve(); return }
         const args = JSON.parse(jsonArgs)
@@ -413,7 +414,13 @@ function exposeBot(bot: Bot, isolate: ivm.Isolate) {
     const parked = dispatchRef
       .apply(
         undefined,
-        [event, JSON.stringify(args), done_resolve, done_reject],
+        [
+          event,
+          JSON.stringify(args),
+          done_resolve,
+          done_reject,
+          stateGenOf(bot),
+        ],
         {
           timeout: sandboxTimeoutMs(),
         }
@@ -447,16 +454,21 @@ function exposeBot(bot: Bot, isolate: ivm.Isolate) {
       `{ const id = ${JSON.stringify(String(bot.getId()))}; bot.getId = () => id; }`
     )
     .runSync(bot.getContext(), {});
-  exposeGetter(bot, isolate, 'bot.getSpeed', '_bot_getSpeed', () =>
-    bot.getSpeed()
-  );
+  // Physics-only values (speed, heading, health, position) come from the
+  // per-tick state cache (__botState, built in init), not a host call each.
+  isolate
+    .compileScriptSync(
+      `
+      bot.getSpeed = () => __botState().s
+      bot.getOrientation = () => __botState().o
+      bot.getHealth = () => __botState().h
+      bot.getX = () => __botState().x
+      bot.getY = () => __botState().y
+      `
+    )
+    .runSync(bot.getContext(), {});
   exposeAsync1(bot, isolate, 'bot.setSpeed', '_bot_setSpeed', (arg) =>
     bot.setSpeed(arg)
-  );
-  // The body heading is the one absolute angle the bot sees, so translate it
-  // between the internal south-zero compass and the bot-facing north-zero one.
-  exposeGetter(bot, isolate, 'bot.getOrientation', '_bot_getOrientation', () =>
-    toApiHeading(bot.getOrientation())
   );
   exposeAsync1(
     bot,
@@ -475,15 +487,10 @@ function exposeBot(bot: Bot, isolate: ivm.Isolate) {
   exposeVoid(bot, isolate, 'bot.setName', '_bot_setName', (arg) =>
     bot.setName(arg as string)
   );
-  exposeGetter(bot, isolate, 'bot.getHealth', '_bot_getHealth', () =>
-    bot.getHealth()
-  );
   exposeGetter(bot, isolate, 'bot.isTurning', '_bot_isTurning', () =>
     bot.isTurning()
   );
   exposeAsync1(bot, isolate, 'bot.turn', '_bot_turn', (arg) => bot.turn(arg));
-  exposeGetter(bot, isolate, 'bot.getX', '_bot_getX', () => bot.getX());
-  exposeGetter(bot, isolate, 'bot.getY', '_bot_getY', () => bot.getY());
   // bot.send accepts any JSON value — a primitive, or nested arrays/objects of
   // primitives. The value crosses the sandbox boundary as a JSON string: the
   // bot-side wrapper stringifies it and the host parses + validates it
@@ -609,9 +616,17 @@ const execute = (process: Process, bot: Bot): Promise<unknown> => {
       // run goes async so the bot's startup code runs off the main thread.
       // wrapSource gives each (re)load a fresh scope so top-level const/let don't
       // collide when this same context is re-run on a live save.
+      // The leading __enterUntracked() line disables the getter cache for this
+      // load (it isn't tracked by the tick drain, so it may overlap a later
+      // tick). lineOffset -1 puts that line at "line 0", so the bot's own line
+      // numbers — and line 1's columns, which the VS Code extension adjusts by
+      // wrapSource's prefix length — are exactly as before.
       script = process
         .getSandbox()
-        .compileScriptSync(wrapSource(app.getSource()));
+        .compileScriptSync(
+          '__enterUntracked();\n' + wrapSource(app.getSource()),
+          { lineOffset: -1 }
+        );
     } catch (e) {
       onError(e);
       return;
@@ -642,6 +657,68 @@ const init = (
       .compileScriptSync(`const bot={radar: {}, turret: {}}`)
       .runSync(bot.getContext(), {});
 
+    // Per-tick state cache (GitHub #507). Every native getter is a synchronous
+    // host round trip (~40 us: bot code runs on the thread pool, so each call
+    // hops back to the main thread), and a bot reading its own position in a
+    // loop could make ticks take seconds. The values below change only in the
+    // tick's synchronous physics step (Simulation.run, sudden-death decay),
+    // which always finishes before the main thread can answer any bot call —
+    // bot commands only set targets — so within one host generation
+    // (Environment.stateGen, bumped at the start of each tick) they are fixed,
+    // and one fetch per bot per tick returns exactly what live calls would.
+    //
+    // Validity: the tracked entry points (__dispatch, __settle, __runTimer)
+    // carry the host generation they were issued in and call __enterTick with
+    // it; a cached snapshot is reused only while its own generation equals
+    // that. The one untracked entry, a script (re)load, can overlap a later
+    // tick (a live save while the arena runs), so it calls __enterUntracked
+    // first and every read there goes to the host. Values bot commands can
+    // change mid-tick (isTurning, isReady) stay native getters.
+    //
+    // The snapshot is copied plain data (ExternalCopy), like every bridge. The
+    // native is captured into the closure and its global deleted, and the three
+    // entry functions are non-writable/non-configurable globals: a bot can't
+    // replace them, and calling them only affects its own cache.
+    bot.getContext().global.setSync('_bot_state', () => {
+      const radar = bot.turret.radar;
+      return new ivm.ExternalCopy({
+        g: stateGenOf(bot),
+        t: env.getTime(),
+        x: bot.getX(),
+        y: bot.getY(),
+        // The body heading is the one absolute angle the bot sees, so translate
+        // it from the internal south-zero compass to the bot-facing north-zero.
+        o: toApiHeading(bot.getOrientation()),
+        s: bot.getSpeed(),
+        h: bot.getHealth(),
+        to: bot.turret.getOrientation(),
+        ro: radar.getOrientation(),
+      });
+    });
+    process
+      .getSandbox()
+      .compileScriptSync(
+        `
+        {
+          const fetch = _bot_state
+          delete globalThis._bot_state
+          let gen
+          let snap = null
+          const pin = (name, value) => Object.defineProperty(globalThis, name, {
+            value, writable: false, configurable: false, enumerable: false,
+          })
+          pin('__enterTick', (g) => { gen = typeof g === 'number' ? g : undefined })
+          pin('__enterUntracked', () => { gen = undefined; snap = null })
+          pin('__botState', () => {
+            if (snap === null || gen === undefined || snap.g !== gen)
+              snap = fetch().copy()
+            return snap
+          })
+        }
+        `
+      )
+      .runSync(bot.getContext(), {});
+
     // Async-call bridge (no ivm in the isolate). The bot's async API wrappers
     // call __asyncCall, which parks the promise's resolve/reject in __pending
     // keyed by id and makes a synchronous native call. The host later settles it
@@ -658,7 +735,8 @@ const init = (
           __pending[id] = { resolve, reject }
           nativeFn(id, ...args)
         })
-        globalThis.__settle = (id, ok, value) => {
+        globalThis.__settle = (id, ok, value, g) => {
+          __enterTick(g)
           const p = __pending[id]
           if (!p) return
           delete __pending[id]
@@ -687,7 +765,9 @@ const init = (
       // next await-park before advancing.
       env.trackBotOp(
         settleRef
-          .apply(undefined, [id, ok, transfer], { timeout: sandboxTimeoutMs() })
+          .apply(undefined, [id, ok, transfer, stateGenOf(bot)], {
+            timeout: sandboxTimeoutMs(),
+          })
           .catch(() => undefined)
       );
     };
@@ -709,7 +789,8 @@ const init = (
         `
         let __timerSeq = 0
         const __timers = {}
-        globalThis.__runTimer = (id, oneShot) => {
+        globalThis.__runTimer = (id, oneShot, g) => {
+          __enterTick(g)
           const func = __timers[id]
           if (oneShot) delete __timers[id]
           if (func) func()
@@ -739,7 +820,12 @@ const init = (
       // Tracked so the tick loop awaits the timer callback running to its next
       // await-park, keeping timer-driven bots deterministic under acceleration.
       env.trackBotOp(
-        runInIsolate(runTimerRef, [id, oneShot], bot, ErrorCodes.E020)
+        runInIsolate(
+          runTimerRef,
+          [id, oneShot, stateGenOf(bot)],
+          bot,
+          ErrorCodes.E020
+        )
       );
 
     bot
@@ -780,13 +866,7 @@ const init = (
       })
     );
 
-    // Expose clock
-    bot
-      .getContext()
-      .global.setSync(
-        '_clock_getTime',
-        () => new ivm.ExternalCopy(env.getTime())
-      );
+    // The clock is served from the per-tick state cache (__botState).
     // Seed this bot's Math.random from the arena PRNG so bot randomness is
     // reproducible when the arena seed is fixed (and still varies by default,
     // since the default seed is nondeterministic). Each bot draws a distinct
@@ -800,7 +880,7 @@ const init = (
       .compileScriptSync(
         `
         clock = {}
-        clock.getTime = () => _clock_getTime().copy()
+        clock.getTime = () => __botState().t
         clock.on = (event, handler) => {
           if (event !== "TICK") throw new Error("Invalid event type")
           __handlers[event] = handler
