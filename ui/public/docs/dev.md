@@ -328,7 +328,7 @@ App code runs in [strict mode](https://developer.mozilla.org/en-US/docs/Web/Java
 
 All app code runs in a sandbox that gives each application 8 MB of memory, shared by all of that application's bots. When several applications run in the arena at once, each gets its own 8 MB. Exceeding the limit terminates every bot running that application.
 
-Every entry into your code — loading the app, an event handler, a timer callback — is limited to 5 seconds of runtime, and exceeding that terminates the bot. For long-running work, return a Promise rather than blocking.
+Every entry into your code — loading the app, an event handler, a timer callback — is limited to 1 second of runtime, and exceeding that terminates the bot. On top of that, all of an application's code in a single tick (every one of its bots' handlers and timers together) is limited to 1 second in total, since the whole arena waits for it; exceeding that terminates every bot running the application ([E029](/error-codes#e029)). The tick in which a bot runs `START` is exempt. Keep per-tick work small: plan every few ticks rather than every tick, and avoid unbounded loops.
 
 A synchronous syntax or runtime error in your code terminates the bot, whether it happens as the match begins or at any point while it is running.
 

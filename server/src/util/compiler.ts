@@ -85,7 +85,10 @@ const emitBotFault = (
 // Without it a bot can hang the host thread forever — e.g. an interval whose
 // body is `while (true) {}`. Tunable via env so it can be tightened in prod or
 // shortened in tests; defaults to 5s to match the original behavior.
-const sandboxTimeoutMs = () => Number(process.env.SANDBOX_TIMEOUT_MS) || 5000;
+// Per-entry ceiling for bot code (script load, each handler/timer/settlement).
+// 1 s matches what prod has long run with (options.config); the per-tick
+// budget (TICK_BUDGET_MS, Environment) bounds the sum across an app's calls.
+const sandboxTimeoutMs = () => Number(process.env.SANDBOX_TIMEOUT_MS) || 1000;
 
 // Bounds on bot-controlled log output, which is broadcast to every SSE client.
 const MAX_LOGS_PER_TICK = 50;
@@ -594,6 +597,17 @@ const wrapSource = (source: string): string =>
 
 // Execute the bot code
 const execute = (process: Process, bot: Bot): Promise<unknown> => {
+  // Tracked so the per-tick budget never charges load time to a tick it
+  // overlaps (see Process.loadsInFlight).
+  process.loadsInFlight += 1;
+  process.loadedSinceMark = true;
+  return executeLoad(process, bot).finally(() => {
+    process.loadsInFlight -= 1;
+    process.loadedSinceMark = true;
+  });
+};
+
+const executeLoad = (process: Process, bot: Bot): Promise<unknown> => {
   bot.handlers = {};
   bot.timers.reset();
   // Reloading code re-registers handlers and resets timers, but deliberately

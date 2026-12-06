@@ -125,7 +125,7 @@ bot.on(Event.HIT, async () => {
 **Timer callback failed: fatal.** A `setTimeout` / `setInterval` callback threw, rejected, or ran too long and hit the sandbox timeout. Fix: keep timer callbacks short and guard them with `try/catch`.
 
 ```
-// Triggers E020: the busy-wait never yields, so the callback hits the 5s timeout
+// Triggers E020: the busy-wait never yields, so the callback hits the 1s timeout
 setInterval(() => {
   while (bot.getSpeed() > 0) {}
 }, 10)
@@ -235,6 +235,24 @@ bot.on(Event.START, () => {
 ## E028
 
 **Invalid id: the request was rejected.** A request addressed an app, arena, or user by something that isn't a valid id. Like [E022](#e022) and [E025](#e025), this is an API response (**HTTP 400**) surfaced in the app or your tooling, not a bot console message. Every id in RobocodeJs is a UUID — 36 characters of hex in the `8-4-4-4-12` pattern, e.g. `352dbcfe-9de6-4f2a-a2dc-7df12004fa68` — and the most common cause is using an app's **name** where its **id** was expected. Fix: use the id, which you'll find on the app's page and in the share link it offers (`/add-app/<id>`); the arena's "add by id" box also accepts a whole pasted share link. An id that is well-formed but matches nothing returns **404** instead.
+
+## E029
+
+**Tick time budget exceeded: the app was faulted.** In a single tick, your app's code took longer than **1 second** in total. The budget covers everything your app's bots run in that tick — every bot's `TICK` handler, timer callbacks, and the code that resumes after an `await` — added together, because your bots share one sandbox and the whole arena waits for them before it can move on. Exceeding it is treated as a crash: every bot running the app is faulted and eliminated, and the fault appears in the arena's fault feed. The tick in which a bot runs its `START` handler is exempt, so one-off setup can be heavier. Each individual handler is also limited to 1 second on its own ([E013](#e013) / [E020](#e020)); E029 catches the case where each call stays under that but five bots' worth of work adds up. Fix: do less work per tick — plan every few ticks instead of every tick, cap loop sizes, and read `bot.*` values into locals once per handler rather than inside loops.
+
+```
+// Triggers E029: each of 5 bots simulates hundreds of thousands of steps every tick
+clock.on(Event.TICK, () => {
+  for (let i = 0; i < 500000; i++) predictEveryEnemy(i)
+})
+```
+
+```
+// Fixed: plan every 5 ticks, with a bounded search
+clock.on(Event.TICK, () => {
+  if (clock.getTime() % 5 === 0) plan(50)
+})
+```
 
 ## Reserved codes
 
