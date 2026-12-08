@@ -10,7 +10,10 @@ import {
   dueWeek,
   hasNews,
   knownBadges,
+  RenderedEmail,
   renderDigest,
+  renderReminder,
+  Standing,
   standingChanges,
   windowStart,
 } from '../util/digest';
@@ -21,6 +24,7 @@ import {
   unsubscribePageUrl,
 } from '../util/email';
 import { PUBLIC_ORIGIN } from '../util/publicOrigin';
+import { isUntouchedStarter } from '../util/starterBots';
 import { logger, LogEvent } from '../util/logger';
 import { UserId } from '../types/user';
 
@@ -28,6 +32,11 @@ import { UserId } from '../types/user';
 // (badges earned, or a bot that climbed the rankings significantly), and nobody
 // else. On by default for every account with an address; one-click unsubscribe
 // in every email and a toggle on the badges page.
+//
+// The same run sends the one-time "it's been a while" reminder to users last
+// active 60-90 days ago (EMAIL_INACTIVE_DAYS / EMAIL_INACTIVE_MAX_DAYS), in
+// place of that week's digest and with its news folded in, so nobody gets two
+// emails in one week. One per absence, keyed by the last-active date.
 //
 // The loop wakes every `checkIntervalMs`, asks util/digest.ts whether a week is
 // due, and if so tries to claim it (DigestService.claimRun). Only the instance
@@ -56,6 +65,13 @@ export interface DigestConfig {
   leaseMs: number;
   // Pause between sends, to stay well inside SES's per-second send rate.
   sendGapMs: number;
+  // The one-time "it's been a while" reminder goes to users last active
+  // between these many days ago (0 disables it). The upper bound is what keeps
+  // switching it on from emailing every account that went quiet years ago: it
+  // only ever reaches people who are lapsing now. 90 matches the ladder's
+  // three-month activity gate, which the email warns about.
+  inactiveDays: number;
+  inactiveMaxDays: number;
 }
 
 export const digestConfigFromEnv = (): DigestConfig => ({
@@ -75,12 +91,16 @@ export const digestConfigFromEnv = (): DigestConfig => ({
   maxLateMs: envInt('EMAIL_DIGEST_MAX_LATE_HOURS', 24) * HOUR_MS,
   leaseMs: 30 * MINUTE_MS,
   sendGapMs: envInt('EMAIL_DIGEST_SEND_GAP_MS', 200),
+  inactiveDays: envInt('EMAIL_INACTIVE_DAYS', 60),
+  inactiveMaxDays: envInt('EMAIL_INACTIVE_MAX_DAYS', 90),
 });
 
 export interface DigestRunResult {
   weekKey: string;
   recipients: number;
   sent: number;
+  // Of `sent`, how many were the inactivity reminder rather than the digest.
+  reminders: number;
   failed: number;
 }
 
@@ -214,23 +234,50 @@ export class WeeklyDigestService {
       standingsByUser.set(s.ownerUserId, list);
     }
 
+    const DAY_MS = 24 * HOUR_MS;
+    const lapsedSince = (r: (typeof recipients)[number]) =>
+      r.lastActiveAt ?? r.createdTimestamp;
+    const isLapsing = (r: (typeof recipients)[number]) => {
+      const since = lapsedSince(r);
+      if (!since || config.inactiveDays <= 0) return false;
+      const days = (run.windowEnd.getTime() - since.getTime()) / DAY_MS;
+      return days >= config.inactiveDays && days < config.inactiveMaxDays;
+    };
+    // Owners with a bot still in ranked play, fetched only if anyone is lapsing.
+    let ladderOwners: Set<UserId> | undefined;
+    const inLadder = async (userId: UserId) => {
+      if (!ladderOwners) {
+        const candidates = await appService.getLadderCandidates();
+        ladderOwners = new Set(
+          candidates
+            .filter((c) => !isUntouchedStarter(c.source))
+            .map((c) => c.userId)
+        );
+      }
+      return ladderOwners.has(userId);
+    };
+    const links = {
+      profileUrl: `${PUBLIC_ORIGIN}/profile`,
+      leaderboardUrl: `${PUBLIC_ORIGIN}/leaderboard`,
+    };
+
     let sent = 0;
+    let reminders = 0;
     let failed = 0;
     let lastRenew = Date.now();
     for (const r of recipients) {
+      const mine: Standing[] = standingsByUser.get(r.userId) ?? [];
       const content = {
         recipientName: r.name,
         badges: knownBadges(badgesByUser.get(r.userId) ?? []),
-        standings: standingChanges(
-          standingsByUser.get(r.userId) ?? [],
-          baseline,
-          seeded,
-          config.thresholds
-        ),
+        standings: standingChanges(mine, baseline, seeded, config.thresholds),
         firstDigest: !sentBefore.has(r.userId),
       };
-      if (!hasNews(content)) continue;
+      const lapsing = isLapsing(r);
+      if (!lapsing && !hasNews(content)) continue;
 
+      // One email per user per week, whichever kind: the week's claim comes
+      // first, so a resumed run can't send a reminder and then a digest.
       const token = await digestService.claimSend(
         r.userId,
         run.weekKey,
@@ -238,24 +285,88 @@ export class WeeklyDigestService {
       );
       if (!token) continue;
 
+      let email: RenderedEmail | undefined;
+      let reminder: { key: string; token: string } | undefined;
       try {
-        const email = renderDigest(content, {
-          profileUrl: `${PUBLIC_ORIGIN}/profile`,
-          leaderboardUrl: `${PUBLIC_ORIGIN}/leaderboard`,
-          unsubscribeUrl: unsubscribePageUrl(r.userId),
-        });
+        if (lapsing) {
+          // Once per lapse: keyed by the last-active date, so someone who
+          // comes back and later drifts off again can be reminded again.
+          const key = lapsedSince(r)!.toISOString();
+          const evToken = await digestService.claimEvent(
+            r.userId,
+            'inactive',
+            key,
+            this.clock()
+          );
+          if (evToken) {
+            reminder = { key, token: evToken };
+            const best = mine
+              .filter((s) => s.rank !== undefined)
+              .sort((a, b) => a.rank! - b.rank!)[0];
+            email = renderReminder(
+              {
+                recipientName: r.name,
+                badges: content.badges,
+                standings: content.standings,
+                best: best
+                  ? { name: best.name, rank: best.rank!, rating: best.rating }
+                  : undefined,
+                ladderEligible: await inLadder(r.userId),
+              },
+              {
+                ...links,
+                homeUrl: `${PUBLIC_ORIGIN}/`,
+                learnUrl: `${PUBLIC_ORIGIN}/learn`,
+                unsubscribeUrl: unsubscribePageUrl(r.userId),
+              }
+            );
+          }
+        }
+        if (!email && hasNews(content)) {
+          email = renderDigest(content, {
+            ...links,
+            unsubscribeUrl: unsubscribePageUrl(r.userId),
+          });
+        }
+        if (!email) {
+          // Lapsing, already reminded for this lapse, and no news this week.
+          await digestService.markSend(r.userId, run.weekKey, token, 'skipped');
+          continue;
+        }
+
         await transport.send({
           ...email,
           to: r.email,
           listUnsubscribeUrl: unsubscribeApiUrl(r.userId),
         });
         await digestService.markSend(r.userId, run.weekKey, token, 'sent');
+        if (reminder) {
+          await digestService.markEvent(
+            r.userId,
+            'inactive',
+            reminder.key,
+            reminder.token,
+            'sent'
+          );
+          reminders++;
+        }
         sent++;
       } catch (err) {
         failed++;
         await digestService
           .markSend(r.userId, run.weekKey, token, 'failed')
           .catch(() => undefined);
+        if (reminder) {
+          await digestService
+            .markEvent(
+              r.userId,
+              'inactive',
+              reminder.key,
+              reminder.token,
+              'failed'
+            )
+            .catch(() => undefined);
+        }
         // userId only: an address is personal data and stays out of the logs.
         logger.warn(
           { event: LogEvent.EMAIL_DIGEST, err, userId: r.userId },
@@ -277,6 +388,7 @@ export class WeeklyDigestService {
       weekKey: run.weekKey,
       recipients: recipients.length,
       sent,
+      reminders,
       failed,
     };
     logger.info(

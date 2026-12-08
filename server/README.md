@@ -50,7 +50,7 @@ PostgreSQL connection (see `src/util/db.ts`):
 | `ADMIN_EMAILS` | comma-separated, case-insensitive allowlist of the Google account emails that may use the admin control panel (`/admin`, `src/api/admin.ts`). Unset or empty means nobody; in local-dev mode the fixed dev user is always an admin |
 | `ARENA_IDLE_PAUSE_MS` | pause a running arena after this long with no open event/log stream and no access (default `300000`, 5 min; `0` disables). The next access resumes it, so it is invisible to players; it is what keeps CPU proportional to players online rather than to arenas touched since the last deploy |
 
-Weekly digest email (`src/services/WeeklyDigestService.ts`; **off unless `EMAIL_DIGEST_ENABLED=true`**, never under test). Emails users with news (badges unlocked since the last run, significant rank or rating gains) once a week via Amazon SES; on by default per account, with one-click unsubscribe and a toggle on the badges page:
+Email (Amazon SES): the weekly digest (`src/services/WeeklyDigestService.ts`; **off unless `EMAIL_DIGEST_ENABLED=true`**, never under test) emails users with news (badges unlocked since the last run, significant rank or rating gains) once a week, and the same run sends a one-time reminder to users who went quiet two months ago; the welcome email is sent on sign-up when `EMAIL_WELCOME_ENABLED=true`. All on by default per account, behind one opt-out (one-click unsubscribe in every email, and a toggle on the badges page):
 
 | Variable | Purpose |
 | --- | --- |
@@ -63,6 +63,8 @@ Weekly digest email (`src/services/WeeklyDigestService.ts`; **off unless `EMAIL_
 | `EMAIL_DIGEST_MAX_LATE_HOURS` | a slot missed by more than this (default `24`) is skipped, not sent late |
 | `EMAIL_DIGEST_RATING_GAIN` / `EMAIL_DIGEST_RANK_GAIN` | what counts as significant since the last run: rating points gained (default `50`) or board places climbed (default `3`). Crossing into the top 20/10/3/1 always counts |
 | `EMAIL_DIGEST_SEND_GAP_MS` | pause between sends (default `200`), to stay inside SES's send rate |
+| `EMAIL_INACTIVE_DAYS` / `EMAIL_INACTIVE_MAX_DAYS` | the one-time "it's been a while" reminder, sent by the weekly run (in place of that week's digest) to users last active between these many days ago. Defaults `60` / `90`; the upper bound keeps it from reaching long-dormant accounts. `EMAIL_INACTIVE_DAYS=0` disables it |
+| `EMAIL_WELCOME_ENABLED` | set to `true` to send the welcome email on sign-up (`src/services/WelcomeEmailService.ts`, fire-and-forget from `middleware/auth.ts`). Independent of `EMAIL_DIGEST_ENABLED`; needs the same `EMAIL_FROM` and `EMAIL_UNSUBSCRIBE_SECRET` |
 
 Global bot ladder (GitHub #151 — `src/services/LadderService.ts`; the background matchmaking loop is **off unless `LADDER_ENABLED=true`**, and never runs under test):
 
@@ -101,7 +103,7 @@ Most routes are namespaced under `/api/user/:userId/...`. Mutating routes requir
 | `app.ts` | app CRUD, `GET/PUT .../app/:appId/source`, `POST .../compile` / `.../reboot` / `.../check` (dry-run compile), capped at `MAX_APPS_PER_USER` |
 | `arena.ts` | arena collection (`GET`/`POST .../arenas`, `DELETE .../arenas/:arenaId`); status (`buildArenaStatus`) and `.../summary` (`buildMatchSummary`); roster add/remove + enable/disable (incl. add-by-reference); `restart`/`pause`/`resume`/`speed`/`seed`; and the live `.../events` & `.../logs` SSE streams |
 | `admin.ts` | read-only **admin control panel** API (`/api/admin/*`: `me`, `overview`, `users`, `users/:userId`, `signups`, `ladder`) behind `ADMIN_EMAILS`; a non-admin falls through to the SPA fallback as if the route didn't exist |
-| `email.ts` | weekly digest **unsubscribe / resubscribe** (`POST /api/email/unsubscribe`, `/resubscribe`), authorized by the signed `u`+`t` link rather than a session; POST only, so mail scanners following links change nothing |
+| `email.ts` | email **unsubscribe / resubscribe** (one switch for every email) (`POST /api/email/unsubscribe`, `/resubscribe`), authorized by the signed `u`+`t` link rather than a session; POST only, so mail scanners following links change nothing |
 | `mcp.ts` | in-process **Model Context Protocol** server at `POST /api/mcp`; see [MCP server](#mcp-server) |
 
 > **Multi-arena:** a user can own several arenas. Each action route is registered at **two paths sharing one handler** (the `dual()` helper): `/api/user/:userId/arena/...` resolves the user's **default arena** (lazily created if none) — this is what the UI uses — while `/api/user/:userId/arenas/:arenaId/...` addresses a **specific arena** for external tooling. The `resolveArena` middleware enforces that an `:arenaId` belongs to `:userId`. Creation is capped at `MAX_ARENAS_PER_USER` (10) per user and `MAX_TOTAL_ARENAS` globally. Keep arena management out of the UI; build it against `/arenas`.

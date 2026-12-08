@@ -4,7 +4,8 @@ import { Button } from 'react-bootstrap';
 import { Link, useSearchParams } from 'react-router-dom';
 import { brandTitle, useDocumentTitle } from '../util/useDocumentTitle';
 
-// Where the "Unsubscribe" link in a weekly digest email lands. It confirms with
+// Where the "Unsubscribe" link in any of our emails lands (one switch covers
+// them all). It confirms with
 // a button instead of acting on load, because mail filters open every link in
 // an email and would otherwise unsubscribe people who never clicked. Works
 // signed out: the signed `u` + `t` in the link authorize it
@@ -33,11 +34,12 @@ export default function UnsubscribePage() {
 
   return (
     <div className="markdown">
-      <h1>Weekly email</h1>
+      <h1>Email from RobocodeJs</h1>
       {(state === 'idle' || state === 'working') && (
         <>
           <p>
-            Stop the weekly RobocodeJs email about your badges and rankings?
+            Stop emails from RobocodeJs? That’s the weekly note about your
+            badges and rankings, and the reminder if you’ve been away.
           </p>
           <Button
             disabled={state === 'working'}
@@ -49,7 +51,7 @@ export default function UnsubscribePage() {
       )}
       {state === 'unsubscribed' && (
         <>
-          <p>You are unsubscribed. We won’t send you the weekly email again.</p>
+          <p>You are unsubscribed. We won’t email you again.</p>
           <p>
             Changed your mind?{' '}
             <Button
@@ -65,14 +67,14 @@ export default function UnsubscribePage() {
       )}
       {state === 'resubscribed' && (
         <p>
-          The weekly email is back on. You can change this any time on your{' '}
+          Emails are back on. You can change this any time on your{' '}
           <Link to="/profile">badges page</Link>.
         </p>
       )}
       {state === 'invalid' && (
         <p>
           This unsubscribe link isn’t valid. If you’re signed in, you can turn
-          the weekly email off on your <Link to="/profile">badges page</Link>.
+          email off on your <Link to="/profile">badges page</Link>.
         </p>
       )}
       {state === 'error' && (

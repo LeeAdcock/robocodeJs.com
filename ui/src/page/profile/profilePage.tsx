@@ -136,8 +136,10 @@ function BadgeCard({
   );
 }
 
-// The weekly digest email toggle (server: WeeklyDigestService). It only lists
-// news (new badges, big ranking climbs), so it sits on the badges page.
+// The email toggle. One switch covers every email the server sends: the weekly
+// digest (new badges, big ranking climbs), the one-time inactivity reminder,
+// and the welcome email. It sits on the badges page because badges are most of
+// what the email reports.
 function DigestSetting({
   initial,
   address,
@@ -166,7 +168,7 @@ function DigestSetting({
 
   return (
     <section style={{ marginBottom: 28 }}>
-      <h2 style={{ marginBottom: 4 }}>Weekly email</h2>
+      <h2 style={{ marginBottom: 4 }}>Email</h2>
       <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
         <input
           type="checkbox"
@@ -176,8 +178,9 @@ function DigestSetting({
           style={{ marginTop: 4 }}
         />
         <span>
-          Email me on Thursdays when my bots earn badges or climb the rankings.
-          Weeks with no news send nothing.
+          Email me about my bots: on Thursdays when they earn badges or climb
+          the rankings (weeks with no news send nothing), and once if I’ve been
+          away for two months.
           <span style={{ ...descStyle, display: 'block' }}>
             Sent to {address}.
           </span>

@@ -113,7 +113,8 @@ export interface StandingChange {
 // lands on the visible board; on the very first run (`seeded` false) there is
 // no baseline at all, so nothing is a debut and the run just records one.
 //
-// Only improvements: a drop is never news here.
+// Only improvements: a drop is never news here. A rank climb also needs the bot
+// to have played since the last run (see below).
 export const standingChanges = (
   current: Standing[],
   previous: Map<string, Standing>,
@@ -135,7 +136,11 @@ export const standingChanges = (
       if (now.rating - before.rating >= thresholds.ratingGain) {
         kinds.push('rating');
       }
-      if (now.rank !== undefined && before.rank !== undefined) {
+      // A climb only counts if the bot actually played since the last run.
+      // Otherwise a long-idle bot drifts up as others leave the board, and
+      // "your bot climbed" would be news about everyone else.
+      const played = now.games > before.games;
+      if (played && now.rank !== undefined && before.rank !== undefined) {
         if (before.rank - now.rank >= thresholds.rankGain) kinds.push('climb');
         if (RANK_TIERS.some((t) => now.rank! <= t && before.rank! > t)) {
           kinds.push('tier');
@@ -249,6 +254,133 @@ const describeStanding = (c: StandingChange): string => {
     : `${name} is rated ${c.rating}.`;
 };
 
+// ── layout ───────────────────────────────────────────────────────────────────
+//
+// Every email is a list of blocks rendered twice, as plain text and as plain,
+// inline-styled HTML (email clients ignore <style> blocks and external CSS).
+// No images and no tracking of any kind: the privacy policy promises no
+// tracking pixels. All text is escaped here, so callers pass raw strings.
+
+type Block =
+  | { kind: 'p'; text: string }
+  | { kind: 'h'; text: string }
+  | { kind: 'list'; items: { strong?: string; text: string }[] }
+  | { kind: 'link'; href: string; label: string };
+
+const p = (text: string): Block => ({ kind: 'p', text });
+const h = (text: string): Block => ({ kind: 'h', text });
+const link = (href: string, label: string): Block => ({
+  kind: 'link',
+  href,
+  label,
+});
+
+// The footer every email carries. One switch covers every email we send, so
+// the unsubscribe link and the badges-page toggle turn off all of them.
+interface Footer {
+  reason: string;
+  unsubscribeUrl: string;
+  profileUrl: string;
+}
+
+const renderBlocks = (
+  subject: string,
+  blocks: Block[],
+  footer: Footer
+): RenderedEmail => {
+  const textParts: string[] = [];
+  for (const b of blocks) {
+    if (b.kind === 'p') textParts.push(b.text, '');
+    else if (b.kind === 'h') textParts.push(b.text.toUpperCase());
+    else if (b.kind === 'list') {
+      for (const it of b.items) {
+        textParts.push(`- ${it.strong ? `${it.strong}: ` : ''}${it.text}`);
+      }
+    } else textParts.push(`${b.label}: ${b.href}`, '');
+  }
+  const text = [
+    ...textParts,
+    '--',
+    footer.reason,
+    `Unsubscribe: ${footer.unsubscribeUrl}`,
+    `Or turn emails off on your badges page: ${footer.profileUrl}`,
+    '',
+  ].join('\n');
+
+  const a = (href: string, label: string) =>
+    `<a href="${escapeHtml(href)}" style="color:#2a6fdb">${escapeHtml(label)}</a>`;
+  const htmlParts = blocks.map((b) => {
+    if (b.kind === 'p') {
+      return `<p style="margin:0 0 14px 0">${escapeHtml(b.text)}</p>`;
+    }
+    if (b.kind === 'h') {
+      return `<h2 style="font-size:16px;margin:22px 0 8px 0">${escapeHtml(b.text)}</h2>`;
+    }
+    if (b.kind === 'list') {
+      return [
+        '<ul style="padding-left:20px;margin:0 0 14px 0">',
+        ...b.items.map(
+          (it) =>
+            `<li style="margin-bottom:6px">${it.strong ? `<strong>${escapeHtml(it.strong)}</strong>: ` : ''}${escapeHtml(it.text)}</li>`
+        ),
+        '</ul>',
+      ].join('\n');
+    }
+    return `<p style="margin:0 0 14px 0">${a(b.href, b.label)}</p>`;
+  });
+  const html = [
+    '<!DOCTYPE html>',
+    '<html><body style="margin:0;padding:0">',
+    '<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.45;color:#222;max-width:560px;margin:0 auto;padding:20px">',
+    ...htmlParts,
+    `<p style="margin:28px 0 0 0;font-size:12px;color:#777">${escapeHtml(footer.reason)} ${a(footer.unsubscribeUrl, 'Unsubscribe')} or turn emails off on your ${a(footer.profileUrl, 'badges page')}.</p>`,
+    '</div>',
+    '</body></html>',
+  ].join('\n');
+
+  return { subject: clean(subject), text, html };
+};
+
+const greeting = (name?: string) =>
+  name && clean(name) ? `Hi ${clean(name)},` : 'Hi,';
+
+// The badge and rankings sections, shared by the digest and the reminder.
+const newsBlocks = (
+  badges: DigestBadge[],
+  standings: StandingChange[],
+  links: DigestLinks
+): Block[] => [
+  ...(badges.length
+    ? [
+        h(`New badges (${badges.length})`),
+        {
+          kind: 'list' as const,
+          items: badges.map((b) => {
+            const a = catalogById.get(b.achievementId)!;
+            const by = b.appName ? ` (earned by ${clean(b.appName)})` : '';
+            return {
+              strong: `${a.icon} ${a.name}`,
+              text: `${a.description}${by}`,
+            };
+          }),
+        },
+        link(links.profileUrl, 'See all your badges'),
+      ]
+    : []),
+  ...(standings.length
+    ? [
+        h('Rankings'),
+        {
+          kind: 'list' as const,
+          items: standings.map((c) => ({ text: describeStanding(c) })),
+        },
+        link(links.leaderboardUrl, 'See the rankings'),
+      ]
+    : []),
+];
+
+// ── the weekly digest ────────────────────────────────────────────────────────
+
 const subjectFor = (badges: DigestBadge[], standings: StandingChange[]) => {
   const top = standings[0];
   if (badges.length === 0 && top) {
@@ -268,92 +400,154 @@ export const renderDigest = (
   links: DigestLinks
 ): RenderedEmail => {
   const badges = knownBadges(content.badges);
-  const standings = content.standings;
-  const name = content.recipientName ? clean(content.recipientName) : '';
-  const greeting = name ? `Hi ${name},` : 'Hi,';
-
-  const badgeLines = badges.map((b) => {
-    const a = catalogById.get(b.achievementId)!;
-    const by = b.appName ? ` (earned by ${clean(b.appName)})` : '';
-    return { icon: a.icon, name: a.name, text: `${a.description}${by}` };
-  });
-  const standingLines = standings.map(describeStanding);
-
   const intro = content.firstDigest
     ? 'This is your RobocodeJs weekly summary. We send it on Thursdays, only in weeks when your bots have done something worth telling you about.'
     : 'Here is what your bots got up to this week.';
-  const footer =
-    'You are getting this email because you have a RobocodeJs account. It only arrives in weeks with news.';
-
-  const text = [
-    greeting,
-    '',
-    intro,
-    ...(badgeLines.length
-      ? [
-          '',
-          `NEW BADGES (${badgeLines.length})`,
-          ...badgeLines.map((b) => `- ${b.icon} ${b.name}: ${b.text}`),
-          `See all your badges: ${links.profileUrl}`,
-        ]
-      : []),
-    ...(standingLines.length
-      ? [
-          '',
-          'RANKINGS',
-          ...standingLines.map((l) => `- ${l}`),
-          `See the rankings: ${links.leaderboardUrl}`,
-        ]
-      : []),
-    '',
-    '--',
-    footer,
-    `Unsubscribe: ${links.unsubscribeUrl}`,
-    `Or turn it off on your badges page: ${links.profileUrl}`,
-    '',
-  ].join('\n');
-
-  // Plain, inline-styled HTML: email clients ignore <style> blocks and external
-  // CSS. No images and no tracking of any kind (the privacy policy promises no
-  // tracking pixels).
-  const p = (inner: string) => `<p style="margin:0 0 14px 0">${inner}</p>`;
-  const a = (href: string, label: string) =>
-    `<a href="${escapeHtml(href)}" style="color:#2a6fdb">${escapeHtml(label)}</a>`;
-  const h2 = (label: string) =>
-    `<h2 style="font-size:16px;margin:22px 0 8px 0">${escapeHtml(label)}</h2>`;
-  const html = [
-    '<!DOCTYPE html>',
-    '<html><body style="margin:0;padding:0">',
-    '<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.45;color:#222;max-width:560px;margin:0 auto;padding:20px">',
-    p(escapeHtml(greeting)),
-    p(escapeHtml(intro)),
-    ...(badgeLines.length
-      ? [
-          h2(`New badges (${badgeLines.length})`),
-          '<ul style="padding-left:20px;margin:0 0 14px 0">',
-          ...badgeLines.map(
-            (b) =>
-              `<li style="margin-bottom:6px">${escapeHtml(b.icon)} <strong>${escapeHtml(b.name)}</strong>: ${escapeHtml(b.text)}</li>`
-          ),
-          '</ul>',
-          p(a(links.profileUrl, 'See all your badges')),
-        ]
-      : []),
-    ...(standingLines.length
-      ? [
-          h2('Rankings'),
-          '<ul style="padding-left:20px;margin:0 0 14px 0">',
-          ...standingLines.map(
-            (l) => `<li style="margin-bottom:6px">${escapeHtml(l)}</li>`
-          ),
-          '</ul>',
-          p(a(links.leaderboardUrl, 'See the rankings')),
-        ]
-      : []),
-    `<p style="margin:28px 0 0 0;font-size:12px;color:#777">${escapeHtml(footer)} ${a(links.unsubscribeUrl, 'Unsubscribe')} or turn it off on your ${a(links.profileUrl, 'badges page')}.</p>`,
-    '</div>',
-    '</body></html>',
-  ].join('\n');
-
-  return { subject: clean(subjectFor(badges, standings)), text, html };
+  return renderBlocks(
+    subjectFor(badges, content.standings),
+    [
+      p(greeting(content.recipientName)),
+      p(intro),
+      ...newsBlocks(badges, content.standings, links),
+    ],
+    {
+      reason:
+        'You are getting this email because you have a RobocodeJs account. It only arrives in weeks with news.',
+      unsubscribeUrl: links.unsubscribeUrl,
+      profileUrl: links.profileUrl,
+    }
+  );
 };
+
+// ── the "it's been a while" reminder ─────────────────────────────────────────
+
+export interface ReminderContent {
+  recipientName?: string;
+  // This week's news, folded in so a lapsed user never gets two emails at once.
+  badges: DigestBadge[];
+  standings: StandingChange[];
+  // The user's best-ranked bot right now, if any is on the board.
+  best?: { name: string; rank: number; rating: number };
+  // True when at least one of their bots is still being picked for ranked
+  // matches. Ranked play drops a bot once it, or its owner, has been idle
+  // three months (AppService.getLadderCandidates), and an owner away two
+  // months hasn't edited in two months either, so the email says so: sign in
+  // and edit a bot to keep it in. Only claimed when it is true for this user.
+  ladderEligible: boolean;
+}
+
+export interface ReminderLinks extends DigestLinks {
+  homeUrl: string;
+  learnUrl: string;
+}
+
+export const renderReminder = (
+  content: ReminderContent,
+  links: ReminderLinks
+): RenderedEmail => {
+  const badges = knownBadges(content.badges);
+  const blocks: Block[] = [
+    p(greeting(content.recipientName)),
+    p(
+      content.ladderEligible
+        ? 'It has been a couple of months since you last visited RobocodeJs. Your bots have kept fighting ranked matches while you were away.'
+        : 'It has been a couple of months since you last visited RobocodeJs.'
+    ),
+  ];
+  if (content.best) {
+    blocks.push(
+      p(
+        `Your best bot, ${clean(content.best.name)}, is ranked #${content.best.rank} with a rating of ${Math.round(content.best.rating)}.`
+      )
+    );
+  }
+  if (content.ladderEligible) {
+    blocks.push(
+      p(
+        'Ranked matches only pick bots edited in the last three months by an owner active in that time, so yours will stop competing in about a month. Sign in and make a change to a bot to keep it in.'
+      )
+    );
+  }
+  blocks.push(...newsBlocks(badges, content.standings, links));
+  blocks.push(
+    p(
+      'Want to try something new? Tweak a bot and watch it fight, or pick up a lesson where you left off.'
+    ),
+    link(links.homeUrl, 'Open RobocodeJs'),
+    link(links.learnUrl, 'Lessons')
+  );
+  return renderBlocks(
+    content.ladderEligible
+      ? 'Your bots are still competing on RobocodeJs'
+      : 'It has been a while on RobocodeJs',
+    blocks,
+    {
+      reason:
+        'You are getting this one-time note because you have a RobocodeJs account and have not visited in two months.',
+      unsubscribeUrl: links.unsubscribeUrl,
+      profileUrl: links.profileUrl,
+    }
+  );
+};
+
+// ── the welcome email ────────────────────────────────────────────────────────
+
+export interface WelcomeLinks {
+  homeUrl: string;
+  learnUrl: string;
+  docsUrl: string;
+  leaderboardUrl: string;
+  profileUrl: string;
+  unsubscribeUrl: string;
+}
+
+export const renderWelcome = (
+  recipientName: string | undefined,
+  links: WelcomeLinks
+): RenderedEmail =>
+  renderBlocks(
+    'Welcome to RobocodeJs',
+    [
+      p(greeting(recipientName)),
+      p(
+        'Welcome to RobocodeJs, where you program tanks in JavaScript and send them into battle.'
+      ),
+      p(
+        'Your account comes with a few starter bots, already fighting in your arena. A good first step is to open one, change something small, and watch how it fights differently.'
+      ),
+      h('Where to go next'),
+      {
+        kind: 'list',
+        items: [
+          {
+            strong: 'Lessons',
+            text: 'a step-by-step path from your first bot to radar, aiming and teamwork.',
+          },
+          {
+            strong: 'Docs',
+            text: 'the full bot API: movement, turret, radar, timers and messages.',
+          },
+          {
+            strong: 'Rankings',
+            text: 'once you have written a bot of your own, it competes in ranked matches against other players and earns a rating.',
+          },
+          {
+            strong: 'Badges',
+            text: 'earned for what your bots actually do, from your first kill to the top of the rankings.',
+          },
+        ],
+      },
+      link(links.learnUrl, 'Start the lessons'),
+      link(links.docsUrl, 'Read the docs'),
+      link(links.homeUrl, 'Open RobocodeJs'),
+      p(
+        'We will email you on Thursdays only in weeks when your bots earn badges or climb the rankings, and once if you have been away for a couple of months. Nothing else.'
+      ),
+    ],
+    {
+      reason:
+        'You are getting this email because you just created a RobocodeJs account.',
+      unsubscribeUrl: links.unsubscribeUrl,
+      profileUrl: links.profileUrl,
+    }
+  );

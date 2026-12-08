@@ -1,6 +1,7 @@
 import { OAuth2Client, TokenPayload } from 'google-auth-library';
 import { Request, Response, NextFunction } from 'express';
 import userService from '../services/UserService';
+import welcomeEmailService from '../services/WelcomeEmailService';
 import authService from '../services/IdentityService';
 import User from '../types/user';
 import { isLocalDev } from '../util/devMode';
@@ -151,6 +152,8 @@ export default (required: boolean) =>
           payload.email
         );
         await authService.create(user.getId(), 'google', payload.sub);
+        // Off unless EMAIL_WELCOME_ENABLED; never delays or fails sign-up.
+        void welcomeEmailService.send(user);
       }
       (req as AuthenticatedRequest).user = user;
       // Record activity for ladder eligibility (GitHub #151). Fire-and-forget

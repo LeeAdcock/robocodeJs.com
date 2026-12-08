@@ -6,6 +6,8 @@ import {
   windowStart,
   standingChanges,
   renderDigest,
+  renderReminder,
+  renderWelcome,
   knownBadges,
   hasNews,
   Standing,
@@ -105,7 +107,7 @@ describe('standingChanges', () => {
 
   it('reports a climb of rankGain places or more', () => {
     const [c] = standingChanges(
-      [standing({ rank: 14 })],
+      [standing({ rank: 14, games: 48 })],
       baseline(standing({ rank: 30 })),
       true
     );
@@ -115,11 +117,21 @@ describe('standingChanges', () => {
 
   it('reports crossing a tier even by one place', () => {
     const [c] = standingChanges(
-      [standing({ rank: 3 })],
+      [standing({ rank: 3, games: 41 })],
       baseline(standing({ rank: 4 })),
       true
     );
     expect(c.kinds).toEqual(['tier']);
+  });
+
+  it('ignores a climb by a bot that played no games (it drifted up as others left)', () => {
+    expect(
+      standingChanges(
+        [standing({ rank: 9 })],
+        baseline(standing({ rank: 30 })),
+        true
+      )
+    ).toEqual([]);
   });
 
   it('ignores apps still in placement on either side', () => {
@@ -278,5 +290,85 @@ describe('knownBadges / hasNews', () => {
     expect(hasNews({ badges: [], standings: [], firstDigest: true })).toBe(
       false
     );
+  });
+});
+
+const REMINDER_LINKS = {
+  ...LINKS,
+  homeUrl: 'https://robocodejs.com/',
+  learnUrl: 'https://robocodejs.com/learn',
+};
+
+describe('renderReminder', () => {
+  it('warns about leaving ranked play only when the user is still in it', () => {
+    const inLadder = renderReminder(
+      {
+        recipientName: 'Ada',
+        badges: [],
+        standings: [],
+        best: { name: 'Spinner', rank: 6, rating: 1688.4 },
+        ladderEligible: true,
+      },
+      REMINDER_LINKS
+    );
+    expect(inLadder.subject).toBe(
+      'Your bots are still competing on RobocodeJs'
+    );
+    expect(inLadder.text).toContain(
+      'Spinner, is ranked #6 with a rating of 1688'
+    );
+    expect(inLadder.text).toContain('stop competing');
+
+    const out = renderReminder(
+      { badges: [], standings: [], ladderEligible: false },
+      REMINDER_LINKS
+    );
+    expect(out.subject).toBe('It has been a while on RobocodeJs');
+    expect(out.text).not.toContain('stop competing');
+    expect(out.text).not.toContain('Your best bot');
+  });
+
+  it("folds in the week's news", () => {
+    const email = renderReminder(
+      {
+        badges: [{ achievementId: 'first-kill' }],
+        standings: [],
+        ladderEligible: false,
+      },
+      REMINDER_LINKS
+    );
+    expect(email.text).toContain('First Kill');
+    expect(email.text).toContain(LINKS.unsubscribeUrl);
+  });
+});
+
+describe('renderWelcome', () => {
+  it('greets by name and points at the lessons, with an unsubscribe link', () => {
+    const email = renderWelcome('Ada', {
+      homeUrl: 'https://robocodejs.com/',
+      learnUrl: 'https://robocodejs.com/learn',
+      docsUrl: 'https://robocodejs.com/learn/docs',
+      leaderboardUrl: LINKS.leaderboardUrl,
+      profileUrl: LINKS.profileUrl,
+      unsubscribeUrl: LINKS.unsubscribeUrl,
+    });
+    expect(email.subject).toBe('Welcome to RobocodeJs');
+    expect(email.text).toMatch(/^Hi Ada,/);
+    expect(email.text).toContain('https://robocodejs.com/learn');
+    expect(email.text).toContain(LINKS.unsubscribeUrl);
+    expect(email.html).toContain('Start the lessons');
+    expect(email.html).not.toMatch(/<img/i);
+  });
+
+  it('escapes a hostile display name', () => {
+    const email = renderWelcome('<script>x</script>', {
+      homeUrl: 'h',
+      learnUrl: 'l',
+      docsUrl: 'd',
+      leaderboardUrl: 'b',
+      profileUrl: 'p',
+      unsubscribeUrl: 'u',
+    });
+    expect(email.html).not.toContain('<script>');
   });
 });

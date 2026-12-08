@@ -14,6 +14,8 @@ vi.mock('../src/util/awardAchievements', () => ({
 }));
 
 import pool from '../src/util/db';
+import appService from '../src/services/AppService';
+import { WelcomeEmailService } from '../src/services/WelcomeEmailService';
 import { evaluateAccountAchievements } from '../src/util/awardAchievements';
 import {
   WeeklyDigestService,
@@ -34,6 +36,8 @@ const CONFIG: DigestConfig = {
   maxLateMs: 24 * 60 * 60 * 1000,
   leaseMs: 30 * 60 * 1000,
   sendGapMs: 0,
+  inactiveDays: 60,
+  inactiveMaxDays: 90,
 };
 
 // Thursdays.
@@ -223,5 +227,164 @@ describe('weekly digest, end to end', () => {
       [BOB]
     );
     expect(row.rows[0].status).toBe('failed');
+  });
+});
+
+const DAVE = '44444444-4444-4444-4444-444444444444';
+const EVE = '55555555-5555-5555-5555-555555555555';
+const DAVE_APP = 'dddddddd-0000-0000-0000-000000000001';
+const DAY = 24 * 60 * 60 * 1000;
+
+describe('the two-month reminder', () => {
+  const RUN = new Date('2027-01-14T19:05:00Z'); // a Thursday
+
+  beforeAll(async () => {
+    await q(
+      'INSERT INTO account(id, name, email, createdTimestamp, lastActiveAt) VALUES ($1,$2,$3,$4,$5), ($6,$7,$8,$4,$9)',
+      [
+        DAVE,
+        'Dave',
+        'dave@example.test',
+        new Date('2026-01-01T00:00:00Z'),
+        new Date(RUN.getTime() - 70 * DAY),
+        EVE,
+        'Eve',
+        'eve@example.test',
+        // Gone for over a year: never reminded.
+        new Date(RUN.getTime() - 400 * DAY),
+      ]
+    );
+    await q(
+      `INSERT INTO app(id, userId, name, rating, ratingGames, ratingWins, deleted, broken)
+       VALUES ($1,$2,'DaveBot',1550,30,15,false,false)`,
+      [DAVE_APP, DAVE]
+    );
+    // Dave's bot is still in ranked play.
+    vi.spyOn(appService, 'getLadderCandidates').mockResolvedValue([
+      {
+        appId: DAVE_APP,
+        userId: DAVE,
+        rating: 1550,
+        ratingGames: 30,
+        source: 'bot.turn(1)',
+        updatedTimestamp: new Date(RUN.getTime() - 70 * DAY),
+      },
+    ]);
+  });
+
+  it('reminds someone lapsing now, once, with where their bots stand', async () => {
+    now = RUN;
+    const result = await instance().checkOnce(CONFIG);
+    expect(result).toMatchObject({ reminders: 1 });
+    const toDave = outbox.filter((e) => e.to === 'dave@example.test');
+    expect(toDave).toHaveLength(1);
+    expect(toDave[0].subject).toBe(
+      'Your bots are still competing on RobocodeJs'
+    );
+    expect(toDave[0].text).toMatch(/Your best bot, DaveBot, is ranked #\d+/);
+    expect(outbox.some((e) => e.to === 'eve@example.test')).toBe(false);
+  });
+
+  it('does not remind again for the same absence', async () => {
+    now = new Date(RUN.getTime() + 7 * DAY);
+    const result = await instance().checkOnce(CONFIG);
+    expect(result).toMatchObject({ reminders: 0 });
+    expect(outbox.some((e) => e.to === 'dave@example.test')).toBe(false);
+    const row = await q(
+      "SELECT status FROM email_digest WHERE userId = $1 AND weekKey = '2027-01-21'",
+      [DAVE]
+    );
+    expect(row.rows[0].status).toBe('skipped');
+  });
+
+  it('still sends the ordinary digest when there is news', async () => {
+    await q(
+      'INSERT INTO achievement(userId, achievementId, appId, unlockedTimestamp) VALUES ($1,$2,NULL,$3)',
+      [DAVE, 'first-kill', new Date(RUN.getTime() + 13 * DAY)]
+    );
+    now = new Date(RUN.getTime() + 14 * DAY);
+    await instance().checkOnce(CONFIG);
+    const toDave = outbox.filter((e) => e.to === 'dave@example.test');
+    expect(toDave).toHaveLength(1);
+    expect(toDave[0].subject).toBe('You earned First Kill on RobocodeJs');
+  });
+
+  it('reminds again after the user comes back and drifts off again', async () => {
+    const later = new Date('2027-06-10T19:05:00Z'); // a Thursday
+    await q('UPDATE account SET lastActiveAt = $2 WHERE id = $1', [
+      DAVE,
+      new Date(later.getTime() - 65 * DAY),
+    ]);
+    now = later;
+    const result = await instance().checkOnce(CONFIG);
+    expect(result).toMatchObject({ reminders: 1 });
+  });
+});
+
+describe('the welcome email', () => {
+  const FRANK = '66666666-6666-6666-6666-666666666666';
+  const user = (id: string, email = 'frank@example.test') =>
+    ({
+      getId: () => id,
+      getName: () => 'Frank',
+      getEmail: () => email,
+    }) as never;
+  const welcome = () =>
+    new WelcomeEmailService(
+      () => transport,
+      () => new Date('2027-07-01T00:00:00Z')
+    );
+
+  beforeAll(async () => {
+    await q(
+      'INSERT INTO account(id, name, email, createdTimestamp) VALUES ($1,$2,$3,$4)',
+      [FRANK, 'Frank', 'frank@example.test', new Date('2027-07-01T00:00:00Z')]
+    );
+  });
+
+  it('is off unless EMAIL_WELCOME_ENABLED is set', async () => {
+    delete process.env.EMAIL_WELCOME_ENABLED;
+    expect(await welcome().send(user(FRANK))).toBe(false);
+    expect(transport.send).not.toHaveBeenCalled();
+  });
+
+  it('sends once per account', async () => {
+    process.env.EMAIL_WELCOME_ENABLED = 'true';
+    process.env.EMAIL_TRANSPORT = 'log';
+    try {
+      expect(await welcome().send(user(FRANK))).toBe(true);
+      expect(await welcome().send(user(FRANK))).toBe(false);
+      expect(outbox).toHaveLength(1);
+      expect(outbox[0].subject).toBe('Welcome to RobocodeJs');
+      expect(outbox[0].listUnsubscribeUrl).toContain(`u=${FRANK}`);
+    } finally {
+      delete process.env.EMAIL_WELCOME_ENABLED;
+      delete process.env.EMAIL_TRANSPORT;
+    }
+  });
+
+  it('respects the opt-out and never throws on a send failure', async () => {
+    process.env.EMAIL_WELCOME_ENABLED = 'true';
+    process.env.EMAIL_TRANSPORT = 'log';
+    try {
+      const GINA = '77777777-7777-7777-7777-777777777777';
+      const HAL = '88888888-8888-8888-8888-888888888888';
+      await q(
+        'INSERT INTO account(id, name, email, emailDigestOptOut) VALUES ($1,$2,$3,true), ($4,$5,$6,false)',
+        [GINA, 'Gina', 'gina@example.test', HAL, 'Hal', 'hal@example.test']
+      );
+      expect(await welcome().send(user(GINA, 'gina@example.test'))).toBe(false);
+
+      transport.send.mockRejectedValueOnce(new Error('SES down'));
+      expect(await welcome().send(user(HAL, 'hal@example.test'))).toBe(false);
+      const row = await q(
+        "SELECT status FROM email_event WHERE userId = $1 AND kind = 'welcome'",
+        [HAL]
+      );
+      expect(row.rows[0].status).toBe('failed');
+    } finally {
+      delete process.env.EMAIL_WELCOME_ENABLED;
+      delete process.env.EMAIL_TRANSPORT;
+    }
   });
 });

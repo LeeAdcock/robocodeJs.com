@@ -21,6 +21,11 @@ import type { Standing } from '../util/digest';
 //                     email anyone twice. Doubles as the "has this user ever had
 //                     a digest" record that switches on the first-email intro.
 //
+//  email_event        one row per one-off email (the welcome email, and one
+//                     "it's been a while" reminder per lapse, keyed by the
+//                     lapse's last-active date): claimed before sending, read
+//                     back by token, exactly like email_digest.
+//
 //  email_app_snapshot each ranked app's rating, rank and games as of the last
 //                     finished run: the baseline "significant improvement" is
 //                     measured against. Overwritten at the end of every run.
@@ -56,6 +61,19 @@ Promise.resolve(
   )
   .then(() =>
     pool.query(`
+      CREATE TABLE IF NOT EXISTS email_event (
+        userId UUID,
+        kind text,
+        eventKey text,
+        token text,
+        status text,
+        createdAt timestamp,
+        PRIMARY KEY (userId, kind, eventKey)
+      )
+    `)
+  )
+  .then(() =>
+    pool.query(`
       CREATE TABLE IF NOT EXISTS email_app_snapshot (
         appId UUID PRIMARY KEY,
         rating real,
@@ -79,7 +97,12 @@ export interface DigestRecipient {
   name?: string;
   email: string;
   createdTimestamp?: Date;
+  // Last authenticated request (throttled to hourly), or undefined for an
+  // account that predates the column.
+  lastActiveAt?: Date;
 }
+
+export type EmailEventKind = 'welcome' | 'inactive';
 
 export interface WindowBadge {
   userId: UserId;
@@ -170,7 +193,7 @@ class DigestService {
   // the shared demo user.
   recipients = async (): Promise<DigestRecipient[]> => {
     const res = await pool.query({
-      text: `SELECT id, name, email, createdTimestamp as "createdTimestamp" FROM account
+      text: `SELECT id, name, email, createdTimestamp as "createdTimestamp", lastActiveAt as "lastActiveAt" FROM account
              WHERE email IS NOT NULL AND email <> ''
                AND NOT COALESCE(emailDigestOptOut, false)
                AND id <> $1`,
@@ -181,7 +204,53 @@ class DigestService {
       name: (row.name as string | null) ?? undefined,
       email: row.email as string,
       createdTimestamp: toDate(row.createdTimestamp),
+      lastActiveAt: toDate(row.lastActiveAt),
     }));
+  };
+
+  // Whether one account may receive email: has an address and hasn't opted out.
+  // For the welcome email, which is sent outside the weekly run.
+  canEmail = async (userId: UserId): Promise<boolean> => {
+    const res = await pool.query({
+      text: `SELECT 1 FROM account WHERE id = $1 AND email IS NOT NULL AND email <> ''
+               AND NOT COALESCE(emailDigestOptOut, false) AND id <> $2`,
+      values: [userId, DEMO_USER_ID],
+    });
+    return (res?.rows ?? []).length > 0;
+  };
+
+  // Claim a one-off email. Same contract as claimSend: the token on success,
+  // null if this (user, kind, key) was ever claimed before.
+  claimEvent = async (
+    userId: UserId,
+    kind: EmailEventKind,
+    eventKey: string,
+    now: Date
+  ): Promise<string | null> => {
+    const token = randomUUID();
+    await pool.query({
+      text: `INSERT INTO email_event(userId, kind, eventKey, token, status, createdAt)
+             VALUES ($1, $2, $3, $4, 'claimed', $5) ON CONFLICT (userId, kind, eventKey) DO NOTHING`,
+      values: [userId, kind, eventKey, token, now],
+    });
+    const res = await pool.query({
+      text: 'SELECT token FROM email_event WHERE userId = $1 AND kind = $2 AND eventKey = $3',
+      values: [userId, kind, eventKey],
+    });
+    return res?.rows?.[0]?.token === token ? token : null;
+  };
+
+  markEvent = async (
+    userId: UserId,
+    kind: EmailEventKind,
+    eventKey: string,
+    token: string,
+    status: SendStatus
+  ): Promise<void> => {
+    await pool.query({
+      text: 'UPDATE email_event SET status = $5 WHERE userId = $1 AND kind = $2 AND eventKey = $3 AND token = $4',
+      values: [userId, kind, eventKey, token, status],
+    });
   };
 
   // Badges unlocked inside (start, end], with the earning bot's name where one
