@@ -51,6 +51,7 @@ const LeaderboardPage = lazy(
 );
 const TournamentPage = lazy(() => import('./page/leaderboard/tournamentPage'));
 const ProfilePage = lazy(() => import('./page/profile/profilePage'));
+const UnsubscribePage = lazy(() => import('./page/unsubscribePage'));
 // Read-only source of an app its owner made public (GitHub #117), linked from
 // the rankings and arena rosters. Public like /leaderboard.
 const PublicAppPage = lazy(() => import('./page/app/publicAppPage'));
@@ -584,6 +585,7 @@ function App() {
                   {/* Own badges (GitHub #121) — private, so the page gates itself
                     on the API's 401 rather than on the app's user state. */}
                   <Route path="/profile" element={<ProfilePage />} />
+                  <Route path="/unsubscribe" element={<UnsubscribePage />} />
                   <Route path="/admin" element={<AdminPage />} />
                   {/* Explainer for the global rankings/ladder. Distinct from
                     /leaderboard (the live board) so it doesn't collide. */}

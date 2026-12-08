@@ -136,6 +136,58 @@ function BadgeCard({
   );
 }
 
+// The weekly digest email toggle (server: WeeklyDigestService). It only lists
+// news (new badges, big ranking climbs), so it sits on the badges page.
+function DigestSetting({
+  initial,
+  address,
+}: {
+  initial: boolean;
+  address: string | null;
+}) {
+  const [enabled, setEnabled] = useState(initial);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  if (!address) return null;
+
+  const toggle = async (next: boolean) => {
+    setSaving(true);
+    setError(null);
+    try {
+      await axios.put('/api/profile/email-digest', { enabled: next });
+      setEnabled(next);
+    } catch {
+      setError('Could not save. Please try again.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <section style={{ marginBottom: 28 }}>
+      <h2 style={{ marginBottom: 4 }}>Weekly email</h2>
+      <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
+        <input
+          type="checkbox"
+          checked={enabled}
+          disabled={saving}
+          onChange={(e) => void toggle(e.target.checked)}
+          style={{ marginTop: 4 }}
+        />
+        <span>
+          Email me on Thursdays when my bots earn badges or climb the rankings.
+          Weeks with no news send nothing.
+          <span style={{ ...descStyle, display: 'block' }}>
+            Sent to {address}.
+          </span>
+        </span>
+      </label>
+      {error && <p style={{ color: '#c0392b' }}>{error}</p>}
+    </section>
+  );
+}
+
 export default function ProfilePage() {
   useDocumentTitle(brandTitle('Your Badges'));
   const [profile, setProfile] = useState<Profile | null>(null);
@@ -237,6 +289,11 @@ export default function ProfilePage() {
                 </section>
               );
             })}
+
+            <DigestSetting
+              initial={profile.emailDigest?.enabled ?? true}
+              address={profile.emailDigest?.address ?? null}
+            />
           </>
         )}
       </div>

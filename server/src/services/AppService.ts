@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { DEFAULT_RATING } from '../util/elo';
 import { publicOwnerName } from '../util/displayName';
 import rankedMatchService from './RankedMatchService';
+import type { Standing } from '../util/digest';
 
 // Tank sprite color names, mirroring the UI palette (ui/src/util/colors.ts;
 // sprites at ui/public/sprites/tank_<color>.png). The leaderboard derives each
@@ -452,6 +453,32 @@ export class AppService {
       if (rank !== undefined) wanted.set(appId, rank);
     }
     return wanted;
+  };
+
+  // Every app on the global board with its rating, games and rank: the input to
+  // the weekly digest's "significant improvement" check (util/digest.ts). Same
+  // candidate SQL and rankWithOwnerCap as getRanks, so a rank in the email is the
+  // rank the rankings page shows. An app the per-owner cap hides is included
+  // without a rank (its rating can still be news).
+  getBoardStandings = async (): Promise<Standing[]> => {
+    const res = await pool.query({
+      text: LEADERBOARD_CANDIDATE_SQL,
+      values: [LEADERBOARD_SCAN_LIMIT, DEMO_USER_ID],
+    });
+    const ranks = rankWithOwnerCap(
+      res.rows.map((row) => ({
+        appId: row.appId as string,
+        ownerId: row.ownerUserId as string,
+      }))
+    );
+    return res.rows.map((row) => ({
+      appId: row.appId as string,
+      ownerUserId: row.ownerUserId as string,
+      name: (row.name as string | null) ?? 'Unnamed',
+      rating: (row.rating as number | null) ?? DEFAULT_RATING,
+      games: (row.ratingGames as number | null) ?? 0,
+      rank: ranks.get(row.appId as string),
+    }));
   };
 
   // Lightweight rows for global-ladder matchmaking (GitHub #151): every app

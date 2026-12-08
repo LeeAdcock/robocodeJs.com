@@ -1,8 +1,10 @@
 import express from 'express';
 import achievementService from '../services/AchievementService';
+import userService from '../services/UserService';
 import { ACHIEVEMENTS } from '../util/achievements';
 import { evaluateAccountAchievements } from '../util/awardAchievements';
 import auth from '../middleware/auth';
+import { writeRateLimit } from '../middleware/rateLimit';
 import { logger, LogEvent } from '../util/logger';
 import type { Request } from 'express';
 import type User from '../types/user';
@@ -38,9 +40,10 @@ app.get('/api/profile', auth(true), async (req, res) => {
     // swallows its own errors, so a failure here just means no new badge today.
     await evaluateAccountAchievements(userId, user.getCreatedTimestamp());
 
-    const [unlocked, counters] = await Promise.all([
+    const [unlocked, counters, digestEnabled] = await Promise.all([
       achievementService.getForUser(userId),
       achievementService.getCounters(userId),
+      userService.getEmailDigest(userId),
     ]);
 
     res.json({
@@ -66,6 +69,12 @@ app.get('/api/profile', auth(true), async (req, res) => {
         unlockedTimestamp: u.unlockedTimestamp,
       })),
       counters,
+      // The weekly digest setting (WeeklyDigestService), with the address it goes
+      // to so the user can see where. Own profile only, like everything here.
+      emailDigest: {
+        enabled: digestEnabled,
+        address: user.getEmail() ?? null,
+      },
     });
   } catch (err) {
     logger.error(
@@ -75,5 +84,35 @@ app.get('/api/profile', auth(true), async (req, res) => {
     res.status(500).json({ error: 'Failed to load profile.' });
   }
 });
+
+// Turn the weekly digest email on or off. Same-site only: the auth cookie is
+// SameSite=lax, so a cross-site PUT arrives without it and gets a 401.
+app.put(
+  '/api/profile/email-digest',
+  auth(true),
+  writeRateLimit,
+  async (req, res) => {
+    const enabled = (req.body as { enabled?: unknown } | undefined)?.enabled;
+    if (typeof enabled !== 'boolean') {
+      res.status(400).json({ error: '`enabled` must be true or false.' });
+      return;
+    }
+    try {
+      const user = (req as Request & { user: User }).user;
+      await userService.setEmailDigest(user.getId(), enabled);
+      logger.info(
+        { event: LogEvent.EMAIL_DIGEST, userId: user.getId(), enabled },
+        'weekly digest setting changed'
+      );
+      res.json({ enabled });
+    } catch (err) {
+      logger.error(
+        { event: LogEvent.HTTP_ERROR, err },
+        'failed to change digest setting'
+      );
+      res.status(500).json({ error: 'Failed to save the setting.' });
+    }
+  }
+);
 
 export default app;

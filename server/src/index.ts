@@ -34,6 +34,7 @@ import { collectMetrics } from './util/metrics';
 import pool from './util/db';
 import environmentService from './services/EnvironmentService';
 import ladderService from './services/LadderService';
+import weeklyDigestService from './services/WeeklyDigestService';
 
 import healthEndpoints from './api/health';
 import sessionEndpoints from './api/session';
@@ -48,6 +49,7 @@ import watchArenaEndpoints from './api/watchArena';
 import leaderboardEndpoints from './api/leaderboard';
 import tournamentEndpoints from './api/tournament';
 import profileEndpoints from './api/profile';
+import emailEndpoints from './api/email';
 import publicAppEndpoints from './api/publicApp';
 import adminEndpoints from './api/admin';
 
@@ -165,6 +167,7 @@ app.use(tournamentEndpoints);
 // Own-profile achievements (GitHub #121). Sits outside the /api/user tree so the
 // /api/user/:userId route can't capture it; it gates itself with auth(true).
 app.use(profileEndpoints);
+app.use(emailEndpoints);
 app.use(sessionEndpoints);
 // Admin control panel API (GitHub #469). Gates itself (auth(false) +
 // requireAdmin): a non-admin leaves the router and falls through to the SPA
@@ -359,6 +362,16 @@ if (process.env.NODE_ENV !== 'test' && process.env.LADDER_ENABLED === 'true') {
   ladderService.start();
 }
 
+// Weekly digest email (WeeklyDigestService): badges earned and big ranking
+// climbs, Thursday afternoons. Opt-in per process via EMAIL_DIGEST_ENABLED
+// (off by default, never under test) because it sends real email through SES.
+if (
+  process.env.NODE_ENV !== 'test' &&
+  process.env.EMAIL_DIGEST_ENABLED === 'true'
+) {
+  weeklyDigestService.start();
+}
+
 // Graceful shutdown: on a deploy/restart signal, stop accepting new connections,
 // dispose every live isolate (releasing native isolated-vm memory) and close the
 // pg pool, so a redeploy doesn't leak native resources. This matters on the small
@@ -385,6 +398,7 @@ const shutdown = (signal: NodeJS.Signals) => {
 
   // Stop scheduling new ranked matches before tearing down isolates.
   ladderService.stop();
+  weeklyDigestService.stop();
 
   server.close(async () => {
     try {

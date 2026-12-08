@@ -1,6 +1,6 @@
 # Privacy Policy
 
-Last updated: December 6, 2026
+Last updated: December 8, 2026
 
 RobocodeJs ([https://robocodejs.com](https://robocodejs.com)) is a browser-based programming game where you write JavaScript bots that battle in an arena. This policy describes what data the service actually collects, what it's used for, and what control you have over it. We've kept it short and specific on purpose. There is no fine print.
 
@@ -46,12 +46,18 @@ You can optionally connect AI assistants to your account through a standard conn
 
 What you share _with_ an AI assistant (for example, bot code you paste into a chat) is handled under that provider's privacy policy, not ours.
 
+## Email
+
+We use your email address for one thing besides your account: a **weekly summary email**, sent on Thursdays, and only in weeks when there is something to tell you, such as a badge you earned or one of your bots climbing the rankings. Weeks with nothing to report send nothing. It is on by default. Every email has a one-click unsubscribe link, and you can turn it off or back on at any time on your badges page.
+
+The email contains no tracking pixels, and we don't track whether you open it or which links you click. It is sent through Amazon Web Services (below). We never send marketing on anyone else's behalf, and we never give your address to anyone.
+
 ## Who else touches your data
 
 We use two infrastructure providers, and no others:
 
 - **Google** provides sign-in. Google's handling of your Google account is governed by [Google's privacy policy](https://policies.google.com/privacy).
-- **Amazon Web Services** hosts our servers and database in the United States (Northern Virginia). Your data is processed and stored in the United States.
+- **Amazon Web Services** hosts our servers and database in the United States (Northern Virginia), and delivers the weekly summary email. Your data is processed and stored in the United States.
 
 We never sell your data, and we don't share it with advertisers, data brokers, or "business partners." We would disclose data only if required by law, or as needed to protect the service and its users from abuse.
 

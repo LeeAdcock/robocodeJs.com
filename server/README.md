@@ -50,6 +50,20 @@ PostgreSQL connection (see `src/util/db.ts`):
 | `ADMIN_EMAILS` | comma-separated, case-insensitive allowlist of the Google account emails that may use the admin control panel (`/admin`, `src/api/admin.ts`). Unset or empty means nobody; in local-dev mode the fixed dev user is always an admin |
 | `ARENA_IDLE_PAUSE_MS` | pause a running arena after this long with no open event/log stream and no access (default `300000`, 5 min; `0` disables). The next access resumes it, so it is invisible to players; it is what keeps CPU proportional to players online rather than to arenas touched since the last deploy |
 
+Weekly digest email (`src/services/WeeklyDigestService.ts`; **off unless `EMAIL_DIGEST_ENABLED=true`**, never under test). Emails users with news (badges unlocked since the last run, significant rank or rating gains) once a week via Amazon SES; on by default per account, with one-click unsubscribe and a toggle on the badges page:
+
+| Variable | Purpose |
+| --- | --- |
+| `EMAIL_DIGEST_ENABLED` | set to `true` to start the weekly loop. It refuses to start (logging `event=email.digest`) without `EMAIL_FROM` and `EMAIL_UNSUBSCRIBE_SECRET` |
+| `EMAIL_FROM` | From address, e.g. `RobocodeJs <news@robocodejs.com>`. Must be on an SES-verified domain |
+| `EMAIL_UNSUBSCRIBE_SECRET` | HMAC key for the signed unsubscribe links. Links never expire, so rotating it breaks every link already sent |
+| `EMAIL_TRANSPORT` | `ses` (default) or `log`, which prints each email instead of sending it (local dev) |
+| `EMAIL_SES_CONFIGURATION_SET` | optional SES configuration set. Keep open/click tracking off in it: the privacy policy promises no tracking |
+| `EMAIL_DIGEST_DAY` / `EMAIL_DIGEST_HOUR_UTC` | send slot, default Thursday (`4`) at `19` UTC (2pm US Eastern in winter, 3pm in summer) |
+| `EMAIL_DIGEST_MAX_LATE_HOURS` | a slot missed by more than this (default `24`) is skipped, not sent late |
+| `EMAIL_DIGEST_RATING_GAIN` / `EMAIL_DIGEST_RANK_GAIN` | what counts as significant since the last run: rating points gained (default `50`) or board places climbed (default `3`). Crossing into the top 20/10/3/1 always counts |
+| `EMAIL_DIGEST_SEND_GAP_MS` | pause between sends (default `200`), to stay inside SES's send rate |
+
 Global bot ladder (GitHub #151 — `src/services/LadderService.ts`; the background matchmaking loop is **off unless `LADDER_ENABLED=true`**, and never runs under test):
 
 | Variable | Purpose |
@@ -87,6 +101,7 @@ Most routes are namespaced under `/api/user/:userId/...`. Mutating routes requir
 | `app.ts` | app CRUD, `GET/PUT .../app/:appId/source`, `POST .../compile` / `.../reboot` / `.../check` (dry-run compile), capped at `MAX_APPS_PER_USER` |
 | `arena.ts` | arena collection (`GET`/`POST .../arenas`, `DELETE .../arenas/:arenaId`); status (`buildArenaStatus`) and `.../summary` (`buildMatchSummary`); roster add/remove + enable/disable (incl. add-by-reference); `restart`/`pause`/`resume`/`speed`/`seed`; and the live `.../events` & `.../logs` SSE streams |
 | `admin.ts` | read-only **admin control panel** API (`/api/admin/*`: `me`, `overview`, `users`, `users/:userId`, `signups`, `ladder`) behind `ADMIN_EMAILS`; a non-admin falls through to the SPA fallback as if the route didn't exist |
+| `email.ts` | weekly digest **unsubscribe / resubscribe** (`POST /api/email/unsubscribe`, `/resubscribe`), authorized by the signed `u`+`t` link rather than a session; POST only, so mail scanners following links change nothing |
 | `mcp.ts` | in-process **Model Context Protocol** server at `POST /api/mcp`; see [MCP server](#mcp-server) |
 
 > **Multi-arena:** a user can own several arenas. Each action route is registered at **two paths sharing one handler** (the `dual()` helper): `/api/user/:userId/arena/...` resolves the user's **default arena** (lazily created if none) — this is what the UI uses — while `/api/user/:userId/arenas/:arenaId/...` addresses a **specific arena** for external tooling. The `resolveArena` middleware enforces that an `:arenaId` belongs to `:userId`. Creation is capped at `MAX_ARENAS_PER_USER` (10) per user and `MAX_TOTAL_ARENAS` globally. Keep arena management out of the UI; build it against `/arenas`.

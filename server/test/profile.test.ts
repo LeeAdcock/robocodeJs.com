@@ -1,10 +1,15 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import express from 'express';
 import request from 'supertest';
 
 // The profile router delegates to AchievementService; mock it so this test is
 // about the HTTP contract (auth, JSON shape, error handling).
 vi.mock('../src/services/AchievementService', () => ({
   default: { getForUser: vi.fn(), getCounters: vi.fn() },
+}));
+// The weekly digest setting lives on the account row.
+vi.mock('../src/services/UserService', () => ({
+  default: { getEmailDigest: vi.fn(), setEmailDigest: vi.fn() },
 }));
 // The route re-derives account badges on load (the self-healing pass); mock it so
 // this test stays about the HTTP contract rather than the award logic, which
@@ -22,6 +27,7 @@ let viewer:
       getName: () => string;
       getPicture: () => string;
       getCreatedTimestamp: () => Date | undefined;
+      getEmail?: () => string | undefined;
     }
   | undefined;
 vi.mock('../src/middleware/auth', () => ({
@@ -40,7 +46,13 @@ vi.mock('../src/middleware/auth', () => ({
 
 import achievementService from '../src/services/AchievementService';
 import { evaluateAccountAchievements } from '../src/util/awardAchievements';
-import profileRouter from '../src/api/profile';
+import userService from '../src/services/UserService';
+import profileApp from '../src/api/profile';
+
+// index.ts installs the JSON body parser on /api; mirror it for the PUT.
+const profileRouter = express().use(express.json()).use(profileApp);
+const getEmailDigest = vi.mocked(userService.getEmailDigest);
+const setEmailDigest = vi.mocked(userService.setEmailDigest);
 
 const getForUser = vi.mocked(achievementService.getForUser);
 const getCounters = vi.mocked(achievementService.getCounters);
@@ -51,12 +63,15 @@ const USER = {
   getName: () => 'Ada L.',
   getPicture: () => 'https://example.test/a.png',
   getCreatedTimestamp: () => MEMBER_SINCE,
+  getEmail: () => 'ada@example.test',
 };
 
 beforeEach(() => {
   viewer = USER;
   getForUser.mockReset().mockResolvedValue([]);
   getCounters.mockReset().mockResolvedValue({});
+  getEmailDigest.mockReset().mockResolvedValue(true);
+  setEmailDigest.mockReset().mockResolvedValue(true);
 });
 
 describe('GET /api/profile', () => {
@@ -148,5 +163,42 @@ describe('GET /api/profile — account badges are self-healing', () => {
     vi.mocked(evaluateAccountAchievements).mockResolvedValueOnce([]);
     const res = await request(profileRouter).get('/api/profile');
     expect(res.status).toBe(200);
+  });
+});
+
+describe('weekly digest setting', () => {
+  it('reports the setting and the address it goes to', async () => {
+    getEmailDigest.mockResolvedValue(false);
+    const res = await request(profileRouter).get('/api/profile');
+    expect(res.body.emailDigest).toEqual({
+      enabled: false,
+      address: 'ada@example.test',
+    });
+    expect(getEmailDigest).toHaveBeenCalledWith('user-1');
+  });
+
+  it('turns it off for the signed-in user', async () => {
+    const res = await request(profileRouter)
+      .put('/api/profile/email-digest')
+      .send({ enabled: false });
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ enabled: false });
+    expect(setEmailDigest).toHaveBeenCalledWith('user-1', false);
+  });
+
+  it('rejects a non-boolean', async () => {
+    const res = await request(profileRouter)
+      .put('/api/profile/email-digest')
+      .send({ enabled: 'no' });
+    expect(res.status).toBe(400);
+    expect(setEmailDigest).not.toHaveBeenCalled();
+  });
+
+  it('requires a session', async () => {
+    viewer = undefined;
+    const res = await request(profileRouter)
+      .put('/api/profile/email-digest')
+      .send({ enabled: false });
+    expect(res.status).toBe(401);
   });
 });

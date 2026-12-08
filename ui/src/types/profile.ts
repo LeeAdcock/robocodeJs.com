@@ -32,4 +32,6 @@ export interface Profile {
   unlocked: UnlockedAchievement[];
   // Lifetime totals, keyed by counter name. A missing key means zero.
   counters: Record<string, number>;
+  // The weekly digest email setting (on by default) and where it is sent.
+  emailDigest: { enabled: boolean; address: string | null };
 }

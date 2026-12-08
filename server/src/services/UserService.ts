@@ -15,6 +15,7 @@ pool.query(`
     picture text,
     email text,
     lastActiveAt timestamp,
+    emailDigestOptOut boolean default false,
     createdTimestamp timestamp default CURRENT_TIMESTAMP,
     PRIMARY KEY (id)
   )
@@ -27,6 +28,14 @@ pool.query(`
 Promise.resolve(
   pool.query(
     'ALTER TABLE account ADD COLUMN IF NOT EXISTS lastActiveAt timestamp'
+  )
+).catch(() => undefined);
+// The weekly digest's opt-out (WeeklyDigestService). The digest is on by
+// default, so the column defaults to false, and NULL (a row from before the
+// column) reads as "not opted out" everywhere it is used.
+Promise.resolve(
+  pool.query(
+    'ALTER TABLE account ADD COLUMN IF NOT EXISTS emailDigestOptOut boolean default false'
   )
 ).catch(() => undefined);
 
@@ -127,6 +136,24 @@ class UserService {
       })
       .then((res) => (res.rowCount ?? 0) > 0);
   };
+
+  // Whether the weekly digest email is on for this user (it is by default).
+  getEmailDigest = (userId: UserId): Promise<boolean> =>
+    pool
+      .query({
+        text: 'SELECT emailDigestOptOut as "optOut" FROM account WHERE id=$1',
+        values: [userId],
+      })
+      .then((res) => !(res.rows[0]?.optOut ?? false));
+
+  // Turn the weekly digest on or off. Resolves to whether the account exists.
+  setEmailDigest = (userId: UserId, enabled: boolean): Promise<boolean> =>
+    pool
+      .query({
+        text: 'UPDATE account SET emailDigestOptOut=$2 WHERE id=$1',
+        values: [userId, !enabled],
+      })
+      .then((res) => (res.rowCount ?? 0) > 0);
 }
 
 export default new UserService();
