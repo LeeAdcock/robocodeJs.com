@@ -8,6 +8,7 @@ import OverviewTab from './overviewTab';
 import UsersTab from './usersTab';
 import LadderTab from './ladderTab';
 import AppsTab from './appsTab';
+import FeedbackTab from './feedbackTab';
 
 // The admin control panel (GitHub #469). Reached only by typing /admin: nothing
 // in the app links here. Lazy-loaded, so none of this ships in the bundle
@@ -19,12 +20,13 @@ import AppsTab from './appsTab';
 // this page never says "forbidden". It shows nothing at all while checking, so
 // a non-admin never sees a flash of the panel.
 
-type Tab = 'overview' | 'users' | 'ladder' | 'apps';
+type Tab = 'overview' | 'users' | 'ladder' | 'apps' | 'feedback';
 const TABS: { key: Tab; label: string }[] = [
   { key: 'overview', label: 'Overview' },
   { key: 'users', label: 'Users' },
   { key: 'ladder', label: 'Ladder' },
   { key: 'apps', label: 'Apps' },
+  { key: 'feedback', label: 'Feedback' },
 ];
 
 export default function AdminPage() {
@@ -79,6 +81,7 @@ function AdminPanel(props: {
         {tab === 'users' && <UsersTab />}
         {tab === 'ladder' && <LadderTab />}
         {tab === 'apps' && <AppsTab />}
+        {tab === 'feedback' && <FeedbackTab />}
       </div>
     </div>
   );

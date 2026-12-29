@@ -98,6 +98,14 @@ export const writeRateLimit = makeLimiter('write', {
   limit: num('RATE_LIMIT_WRITE_MAX', 30),
 });
 
+// POST /api/feedback: a person writing notes by hand needs very few, and each one
+// is a stored row someone has to read. Keyed per user (mounted after auth), so a
+// classroom behind one IP isn't sharing a budget.
+export const feedbackRateLimit = makeLimiter('feedback', {
+  windowMs: 60 * 60 * 1000,
+  limit: num('RATE_LIMIT_FEEDBACK_MAX', 10),
+});
+
 // POST /api/mcp: the highest-privilege surface — a bearer token grants full
 // control of a user's bots/arenas, and MCP tool handlers front the
 // isolate-spawning ops (compile / reboot) directly (they don't ride

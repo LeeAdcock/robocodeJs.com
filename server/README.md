@@ -86,7 +86,8 @@ Most routes are namespaced under `/api/user/:userId/...`. Mutating routes requir
 | `user.ts` | `GET /api/user` (current user) and `/api/user/:userId` |
 | `app.ts` | app CRUD, `GET/PUT .../app/:appId/source`, `POST .../compile` / `.../reboot` / `.../check` (dry-run compile), capped at `MAX_APPS_PER_USER` |
 | `arena.ts` | arena collection (`GET`/`POST .../arenas`, `DELETE .../arenas/:arenaId`); status (`buildArenaStatus`) and `.../summary` (`buildMatchSummary`); roster add/remove + enable/disable (incl. add-by-reference); `restart`/`pause`/`resume`/`speed`/`seed`; and the live `.../events` & `.../logs` SSE streams |
-| `admin.ts` | read-only **admin control panel** API (`/api/admin/*`: `me`, `overview`, `users`, `users/:userId`, `signups`, `ladder`) behind `ADMIN_EMAILS`; a non-admin falls through to the SPA fallback as if the route didn't exist |
+| `feedback.ts` | `POST /api/feedback` — the navbar's feedback form (signed-in only, `RATE_LIMIT_FEEDBACK_MAX` per user per hour, default 10); read in the admin panel |
+| `admin.ts` | **admin control panel** API (`/api/admin/*`: `me`, `overview`, `users`, `users/:userId`, `signups`, `ladder`, `apps/:appId`, `feedback`; the only writes are the audited `apps/:appId/reset` and `feedback/:feedbackId/status`) behind `ADMIN_EMAILS`; a non-admin falls through to the SPA fallback as if the route didn't exist |
 | `mcp.ts` | in-process **Model Context Protocol** server at `POST /api/mcp`; see [MCP server](#mcp-server) |
 
 > **Multi-arena:** a user can own several arenas. Each action route is registered at **two paths sharing one handler** (the `dual()` helper): `/api/user/:userId/arena/...` resolves the user's **default arena** (lazily created if none) — this is what the UI uses — while `/api/user/:userId/arenas/:arenaId/...` addresses a **specific arena** for external tooling. The `resolveArena` middleware enforces that an `:arenaId` belongs to `:userId`. Creation is capped at `MAX_ARENAS_PER_USER` (10) per user and `MAX_TOTAL_ARENAS` globally. Keep arena management out of the UI; build it against `/arenas`.
@@ -196,6 +197,8 @@ Beyond ordinary info/debug logs, a set of **named fault/security events** is log
 | `auth.signin` | info | A verified Google sign-in established a session (`sub`). Baseline for sign-in rate. |
 | `auth.token.created` | info | An MCP API token was minted/rotated (`userId`, `clientId`). |
 | `auth.token.revoked` | info | An MCP API token was revoked (`clientId`). |
+| `feedback.submitted` | info | A player sent feedback (`feedbackId`, `userId`, `kind`; never the message). Read it at `/admin?tab=feedback`. |
+| `admin.feedback_status` | info | An admin moved feedback between new/done/archived (`adminUserId`, `feedbackId`, `status`). |
 | `rate.limited` | warn | A request was refused by a rate limiter (`limiter`, `key`, `method`, `path`; `429`/`E022`). Sustained hits = abuse or a misbehaving client. |
 | `mcp.tool` | info | An MCP tool was invoked (`userId`, `tool`). Audit trail for the bearer-token surface, which grants full control of a user's bots/arenas — attribute actions and spot anomalous automation. |
 | `db.error` | error | Database/pool error (lost connection, auth failure). |

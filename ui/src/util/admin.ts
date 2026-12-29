@@ -34,8 +34,11 @@ export const adminGet = async <T>(
 
 // POST to an admin endpoint (the panel's few audited writes), with the same
 // JSON-only rule as adminGet.
-export const adminPost = async <T>(path: string): Promise<T> => {
-  const res = await axios.post(path);
+export const adminPost = async <T>(
+  path: string,
+  body?: Record<string, unknown>
+): Promise<T> => {
+  const res = body ? await axios.post(path, body) : await axios.post(path);
   if (!isJsonObject(res?.data)) throw new Error('Not an admin response');
   return res.data as T;
 };

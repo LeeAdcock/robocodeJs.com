@@ -19,3 +19,7 @@ export const MAX_ARENAS_PER_USER = 10;
 // can't be farmed. A tournament is only rows (no isolates), so this is about
 // storage and abuse, not compute.
 export const MAX_TOURNAMENTS_PER_USER = 10;
+
+// The longest feedback message a player can send. The UI's textarea mirrors it
+// (ui/src/components/feedbackModal.tsx).
+export const MAX_FEEDBACK_LENGTH = 4000;
