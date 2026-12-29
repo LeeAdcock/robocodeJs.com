@@ -27,6 +27,7 @@ import {
   canonicalHost,
   canonicalHostEnabled,
 } from './middleware/canonicalHost';
+import scannerPaths from './middleware/scannerPaths';
 import { apiRateLimit, authRateLimit } from './middleware/rateLimit';
 import { isLocalDev } from './util/devMode';
 import { logger, LogEvent } from './util/logger';
@@ -85,6 +86,14 @@ app.use(
 // domain pointed at us) to the same path on PUBLIC_ORIGIN. Production only;
 // /health is exempt for the load balancer. See middleware/canonicalHost.ts.
 if (canonicalHostEnabled()) app.use(canonicalHost());
+
+// 404 the paths only vulnerability scanners ask for (/.env, /.git/config,
+// *.php, …), which the SPA fallback would otherwise answer with a 200. Ahead of
+// body parsing, rate limiting and the static lookup so a probe costs nothing.
+// After the canonical-host redirect on purpose: most probes address a raw IP or a
+// foreign host, and redirecting those keeps them out of the 4xx rate that
+// Elastic Beanstalk's health is judged on (GitHub #410).
+app.use(scannerPaths);
 
 app.use('/api', [
   // Bound request body sizes: JSON covers the auth credential and small
