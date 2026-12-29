@@ -20,7 +20,7 @@ const MAX_APPS_PER_OWNER_ON_BOARD = 3;
 const LEADERBOARD_SCAN_LIMIT = 500;
 
 // Apps ranked this high on the global board stay in the matchmaking pool however
-// long ago they were edited (while their owner is active), so a leading rating
+// long ago they were edited or their owner was last active, so a leading rating
 // keeps being tested against new bots instead of freezing at the top.
 const LADDER_KEEP_TOP_RANKS = 10;
 
@@ -468,10 +468,10 @@ export class AppService {
   // eligible to be picked for a ranked match. Eligibility (all must hold):
   //   - not deleted, not flagged broken (a prior compile/crash failure)
   //   - non-empty source
-  //   - edited within the last 3 months (updatedTimestamp), OR currently in the
-  //     global board's top LADDER_KEEP_TOP_RANKS
-  //   - owner active within the last 3 months (account.lastActiveAt, falling
-  //     back to createdTimestamp so pre-tracking accounts get a grace period)
+  //   - currently in the global board's top LADDER_KEEP_TOP_RANKS, OR both:
+  //       - edited within the last 3 months (updatedTimestamp)
+  //       - owner active within the last 3 months (account.lastActiveAt, falling
+  //         back to createdTimestamp so pre-tracking accounts get a grace period)
   //   - not owned by the demo user (its bots aren't real competitors)
   // Untouched starter bots are filtered out by the caller (source comparison),
   // which SQL can't do cleanly. Returns `source` so that filter can run.
@@ -490,8 +490,8 @@ export class AppService {
                WHERE NOT app.deleted
                  AND NOT COALESCE(app.broken, false)
                  AND COALESCE(app.source, '') <> ''
-                 AND (app.updatedTimestamp >= CURRENT_TIMESTAMP - interval '3 months'${orTopRanked})
-                 AND COALESCE(account.lastActiveAt, account.createdTimestamp) >= CURRENT_TIMESTAMP - interval '3 months'
+                 AND ((app.updatedTimestamp >= CURRENT_TIMESTAMP - interval '3 months'
+                       AND COALESCE(account.lastActiveAt, account.createdTimestamp) >= CURRENT_TIMESTAMP - interval '3 months')${orTopRanked})
                  AND app.userId <> $1`,
         values: [DEMO_USER_ID, ...topIds],
       })

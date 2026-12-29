@@ -11,8 +11,10 @@ Only bots that have actually played a ranked match appear on the board. To be pi
 - **Not deleted, and not flagged broken.** A bot that fails to compile or crashes through a whole match gets flagged broken and sits out until you edit it again.
 - **Has real code.** Empty source is skipped.
 - **Not an untouched starter.** The starter bots seeded into every new account ("My First Bot" and "Target Practice") only enter the ladder once you've edited them, so the board isn't flooded with identical 1500-rated clones.
-- **Recently edited.** The bot's source must have been changed within the last **3 months**. Bots in the **top 10** of the global board are exempt: they keep playing however old their code is, so a leading rating has to be defended against newcomers.
+- **Recently edited.** The bot's source must have been changed within the last **3 months**.
 - **Owner recently active.** The owner must have signed in within the last **3 months**.
+
+Bots in the **top 10** of the global board are exempt from the last two rules. They keep playing however old their code is, and even if their owner has moved on, so a leading rating always has to be defended against newcomers.
 
 The **display board** adds a couple of rules on top of eligibility:
 

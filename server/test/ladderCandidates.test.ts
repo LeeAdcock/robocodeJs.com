@@ -72,9 +72,15 @@ describe('AppService.getLadderCandidates eligibility', () => {
     expect((await poolIds()).sort()).toEqual(ids.slice(0, 10).sort());
   });
 
-  it('still drops a top-10 app whose owner is inactive', async () => {
-    await addApp(await addUser(STALE), 2000, STALE);
-    expect(await poolIds()).toEqual([]);
+  it('keeps a top-10 app whose owner is inactive', async () => {
+    const id = await addApp(await addUser(STALE), 2000, STALE);
+    expect(await poolIds()).toEqual([id]);
+  });
+
+  it("drops an inactive owner's recently edited app outside the top 10", async () => {
+    for (let i = 0; i < 10; i++) await addApp(await addUser(), 2000 - i, STALE);
+    const id = await addApp(await addUser(STALE), 1000, RECENT);
+    expect(await poolIds()).not.toContain(id);
   });
 
   it('still drops a broken app, however highly rated', async () => {
