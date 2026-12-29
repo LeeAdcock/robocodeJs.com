@@ -19,6 +19,11 @@ const MAX_APPS_PER_OWNER_ON_BOARD = 3;
 // 3-per-owner cap, filling a 20-row board scans well under it.
 const LEADERBOARD_SCAN_LIMIT = 500;
 
+// Apps ranked this high on the global board stay in the matchmaking pool however
+// long ago they were edited or their owner was last active, so a leading rating
+// keeps being tested against new bots instead of freezing at the top.
+const LADDER_KEEP_TOP_RANKS = 10;
+
 // The eligibility + ordering that DEFINE the global ladder board. Shared verbatim
 // by getLeaderboard and getRanks so a rank badge can never disagree with the board
 // a user is looking at (GitHub #121) — an app "reaches the top 10" exactly when the
@@ -436,16 +441,7 @@ export class AppService {
   // pay for it.
   getRanks = async (appIds: AppId[]): Promise<Map<AppId, number>> => {
     if (appIds.length === 0) return new Map();
-    const res = await pool.query({
-      text: LEADERBOARD_CANDIDATE_SQL,
-      values: [LEADERBOARD_SCAN_LIMIT, DEMO_USER_ID],
-    });
-    const ranks = rankWithOwnerCap(
-      res.rows.map((row) => ({
-        appId: row.appId as string,
-        ownerId: row.ownerUserId as string,
-      }))
-    );
+    const ranks = await this.boardRanks();
     const wanted = new Map<AppId, number>();
     for (const appId of appIds) {
       const rank = ranks.get(appId);
@@ -454,17 +450,39 @@ export class AppService {
     return wanted;
   };
 
+  // The global board's rank for every app on it.
+  private boardRanks = async (): Promise<Map<string, number>> => {
+    const res = await pool.query({
+      text: LEADERBOARD_CANDIDATE_SQL,
+      values: [LEADERBOARD_SCAN_LIMIT, DEMO_USER_ID],
+    });
+    return rankWithOwnerCap(
+      res.rows.map((row) => ({
+        appId: row.appId as string,
+        ownerId: row.ownerUserId as string,
+      }))
+    );
+  };
+
   // Lightweight rows for global-ladder matchmaking (GitHub #151): every app
   // eligible to be picked for a ranked match. Eligibility (all must hold):
   //   - not deleted, not flagged broken (a prior compile/crash failure)
   //   - non-empty source
-  //   - edited within the last 3 months (updatedTimestamp)
-  //   - owner active within the last 3 months (account.lastActiveAt, falling
-  //     back to createdTimestamp so pre-tracking accounts get a grace period)
+  //   - currently in the global board's top LADDER_KEEP_TOP_RANKS, OR both:
+  //       - edited within the last 3 months (updatedTimestamp)
+  //       - owner active within the last 3 months (account.lastActiveAt, falling
+  //         back to createdTimestamp so pre-tracking accounts get a grace period)
   //   - not owned by the demo user (its bots aren't real competitors)
   // Untouched starter bots are filtered out by the caller (source comparison),
   // which SQL can't do cleanly. Returns `source` so that filter can run.
-  getLadderCandidates = (): Promise<LadderCandidate[]> => {
+  getLadderCandidates = async (): Promise<LadderCandidate[]> => {
+    const topIds = [...(await this.boardRanks())]
+      .filter(([, rank]) => rank <= LADDER_KEEP_TOP_RANKS)
+      .map(([appId]) => appId);
+    // One placeholder per id rather than `= ANY($2)`, which pg-mem gets wrong.
+    const orTopRanked = topIds.length
+      ? ` OR app.id IN (${topIds.map((_, i) => `$${i + 2}`).join(',')})`
+      : '';
     return pool
       .query({
         text: `SELECT app.id as "appId", app.userId as "userId", app.rating as "rating", app.ratingGames as "ratingGames", app.source as "source", app.updatedTimestamp as "updatedTimestamp"
@@ -472,10 +490,10 @@ export class AppService {
                WHERE NOT app.deleted
                  AND NOT COALESCE(app.broken, false)
                  AND COALESCE(app.source, '') <> ''
-                 AND app.updatedTimestamp >= CURRENT_TIMESTAMP - interval '3 months'
-                 AND COALESCE(account.lastActiveAt, account.createdTimestamp) >= CURRENT_TIMESTAMP - interval '3 months'
+                 AND ((app.updatedTimestamp >= CURRENT_TIMESTAMP - interval '3 months'
+                       AND COALESCE(account.lastActiveAt, account.createdTimestamp) >= CURRENT_TIMESTAMP - interval '3 months')${orTopRanked})
                  AND app.userId <> $1`,
-        values: [DEMO_USER_ID],
+        values: [DEMO_USER_ID, ...topIds],
       })
       .then((res) =>
         res.rows.map((row) => ({

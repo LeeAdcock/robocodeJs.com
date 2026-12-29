@@ -20,8 +20,8 @@ const REASONS: Record<AdminIneligibleReason, string> = {
   empty: 'Empty',
   starter: 'Untouched starter',
   broken: 'Broken (crashed in a ranked match)',
-  'stale-app': 'Not edited in 3 months',
-  'stale-owner': 'Owner inactive for 3 months',
+  'stale-app': 'Not edited in 3 months (and not top 10)',
+  'stale-owner': 'Owner inactive for 3 months (and not top 10)',
   unknown: 'Unknown (eligibility rules disagree, worth a look)',
 };
 

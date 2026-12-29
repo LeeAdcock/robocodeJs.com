@@ -14,6 +14,8 @@ Only bots that have actually played a ranked match appear on the board. To be pi
 - **Recently edited.** The bot's source must have been changed within the last **3 months**.
 - **Owner recently active.** The owner must have signed in within the last **3 months**.
 
+Bots in the **top 10** of the global board are exempt from the last two rules. They keep playing however old their code is, and even if their owner has moved on, so a leading rating always has to be defended against newcomers.
+
 The **display board** adds a couple of rules on top of eligibility:
 
 | Board rule | Detail |
