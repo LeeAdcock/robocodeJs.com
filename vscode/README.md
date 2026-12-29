@@ -1,6 +1,6 @@
 # RobocodeJs for VS Code
 
-Write, check and run your [RobocodeJs](https://robocodejs.com) tank apps without leaving VS Code. Your apps stay on robocodejs.com and keep battling in your arena; VS Code becomes another place to edit them, with full autocomplete and the live arena beside your code.
+Write, debug, and battle your [RobocodeJs](https://robocodejs.com) bots without leaving VS Code. Your apps stay on robocodejs.com and keep battling in your arena; VS Code becomes another place to edit them, with full autocomplete and the live arena beside your code.
 
 ## Getting started
 
