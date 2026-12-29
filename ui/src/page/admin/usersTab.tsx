@@ -418,6 +418,59 @@ function UserDetailBody({ detail }: { detail: AdminUserDetail }) {
         </div>
       </Section>
 
+      <Section
+        title={`Personal tournaments (${detail.tournaments.length}${detail.tournamentsTruncated ? '+' : ''})`}
+        note={
+          detail.tournamentsTruncated
+            ? `Showing the first ${detail.tournaments.length}, created ones first.`
+            : undefined
+        }
+      >
+        <div className="admin-table-wrap">
+          <table className="admin-table">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Role</th>
+                <th className="num">Members</th>
+                <th>Created</th>
+              </tr>
+            </thead>
+            <tbody>
+              {detail.tournaments.map((t) => (
+                <tr key={t.id}>
+                  <td
+                    style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}
+                  >
+                    <Link to={`/leaderboard/${t.id}`}>
+                      {t.name ?? '(unnamed)'}
+                    </Link>
+                    {t.endsAt && (
+                      <div className="admin-note" title={t.endsAt}>
+                        {t.ended ? 'ended' : 'ends'} {formatDate(t.endsAt)}
+                      </div>
+                    )}
+                  </td>
+                  <td>
+                    {t.isOwner ? 'Creator' : 'Member'}
+                    {!t.joined && ' (left)'}
+                  </td>
+                  <td className="num">{t.members}</td>
+                  <td title={t.createdTimestamp ?? ''}>
+                    {formatDate(t.createdTimestamp)}
+                  </td>
+                </tr>
+              ))}
+              {detail.tournaments.length === 0 && (
+                <tr>
+                  <td colSpan={4}>No personal tournaments.</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </Section>
+
       <Section title="MCP sign-ins">
         {detail.tokens.length === 0 ? (
           <p className="admin-note">None live.</p>

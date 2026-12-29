@@ -49,6 +49,14 @@ const OVERVIEW = {
     apps: { total: 120, updatedWeek: 11 },
     arenas: { total: 50 },
     mcp: { users: 5 },
+    tournaments: {
+      total: 17,
+      created: { week: 3, month: 8 },
+      creators: 13,
+      ended: 6,
+      memberships: 64,
+      joinedByOthers: 48,
+    },
   },
   ladder: { enabled: true, loopRunning: true, matchesDay: 200, unratedDay: 10 },
 };
@@ -100,6 +108,29 @@ const DETAIL = {
       enabledMembers: 2,
     },
   ],
+  tournaments: [
+    {
+      id: 'dddddddd-0000-0000-0000-000000000001',
+      name: '<b>Club</b>',
+      createdTimestamp: ago(1000),
+      endsAt: ago(500),
+      ended: true,
+      isOwner: true,
+      joined: false,
+      members: 9,
+    },
+    {
+      id: 'dddddddd-0000-0000-0000-000000000002',
+      name: 'Class',
+      createdTimestamp: ago(1000),
+      endsAt: null,
+      ended: false,
+      isOwner: false,
+      joined: true,
+      members: 21,
+    },
+  ],
+  tournamentsTruncated: false,
   achievements: [{ id: 'first-kill', unlockedTimestamp: ago(1000) }],
   counters: { kills: 12 },
   tokens: [
@@ -169,6 +200,7 @@ const LADDER = {
   },
 };
 
+let detail: object = DETAIL;
 const get = vi.mocked(axios.get);
 const post = vi.mocked(axios.post);
 
@@ -190,7 +222,7 @@ const serve = (admin: 'json' | 'shell' | 'error') =>
           ],
         },
       };
-    if (url.startsWith('/api/admin/users/')) return { data: DETAIL };
+    if (url.startsWith('/api/admin/users/')) return { data: detail };
     if (url === '/api/admin/ladder') return { data: LADDER };
     if (url.startsWith('/api/admin/apps/')) return { data: APP_SOURCE };
     throw new Error(`unexpected ${url}`);
@@ -242,6 +274,7 @@ const renderAt = (path: string) =>
 // and mockReset() returns the mock itself.
 beforeEach(() => {
   get.mockReset();
+  detail = DETAIL;
   post.mockReset();
 });
 afterEach(cleanup);
@@ -330,6 +363,49 @@ describe('AdminPage tabs', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '← All users' }));
     expect(await screen.findByText('Accounts')).toBeTruthy();
+  });
+
+  it('shows the personal tournament numbers, saying deleted ones are missing', async () => {
+    serve('json');
+    renderAt('/admin');
+    expect(await screen.findByText('17')).toBeTruthy();
+    expect(screen.getByText('3 created in 7 d · 8 in 30 d')).toBeTruthy();
+    expect(screen.getByText('13')).toBeTruthy();
+    expect(screen.getByText('48 besides the creators')).toBeTruthy();
+    expect(screen.getByText(/Deleted ones leave no record/)).toBeTruthy();
+  });
+
+  it('deep-links to a user and lists the tournaments they created and joined', async () => {
+    serve('json');
+    renderAt(`/admin?tab=users&user=${USER_ROW.id}`);
+    expect(await screen.findByText('Personal tournaments (2)')).toBeTruthy();
+    // The name is user-supplied: shown as text, never as markup.
+    const created = screen.getByRole('link', { name: '<b>Club</b>' });
+    expect(created.getAttribute('href')).toBe(
+      '/leaderboard/dddddddd-0000-0000-0000-000000000001'
+    );
+    const createdRow = created.closest('tr')!.textContent;
+    expect(createdRow).toContain('ended');
+    expect(createdRow).toContain('Creator (left)');
+    const joinedRow = screen
+      .getByRole('link', { name: 'Class' })
+      .closest('tr')!.textContent;
+    expect(joinedRow).toContain('Member');
+    expect(joinedRow).toContain('21');
+    expect(joinedRow).not.toMatch(/ended|ends/);
+  });
+
+  it('says so when a user has no tournaments, or more than are listed', async () => {
+    detail = { ...DETAIL, tournaments: [] };
+    serve('json');
+    const { unmount } = renderAt(`/admin?tab=users&user=${USER_ROW.id}`);
+    expect(await screen.findByText('No personal tournaments.')).toBeTruthy();
+    unmount();
+
+    detail = { ...DETAIL, tournamentsTruncated: true };
+    renderAt(`/admin?tab=users&user=${USER_ROW.id}`);
+    expect(await screen.findByText('Personal tournaments (2+)')).toBeTruthy();
+    expect(screen.getByText(/Showing the first 2/)).toBeTruthy();
   });
 
   it('looks up an app by id and shows its owner and source', async () => {

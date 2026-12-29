@@ -28,6 +28,10 @@ import rankedMatchService from './RankedMatchService';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+// Most personal tournaments listed for one user. Creating is capped per user
+// (MAX_TOURNAMENTS_PER_USER) but joining isn't, so the list needs a bound.
+export const ADMIN_TOURNAMENTS_LIMIT = 100;
+
 // pg returns timestamps as Date, pg-mem as ISO strings; normalize to ISO.
 const iso = (v: unknown): string | null =>
   v == null ? null : new Date(v as string | Date).toISOString();
@@ -56,6 +60,30 @@ export interface AdminOverviewCounts {
   apps: { total: number; updatedWeek: number };
   arenas: { total: number };
   mcp: { users: number };
+  // Personal tournaments that exist now. Deleting one removes its rows, so
+  // deleted tournaments are in none of these, the created counts included.
+  tournaments: {
+    total: number;
+    created: { week: number; month: number };
+    creators: number;
+    ended: number;
+    memberships: number;
+    // Memberships held by someone other than the tournament's creator (who is
+    // enrolled automatically): the ones that took an invitation.
+    joinedByOthers: number;
+  };
+}
+
+export interface AdminUserTournament {
+  id: string;
+  name: string | null;
+  createdTimestamp: string | null;
+  endsAt: string | null;
+  ended: boolean;
+  isOwner: boolean;
+  // False only for a creator who has left their own tournament.
+  joined: boolean;
+  members: number;
 }
 
 export interface AdminUserRow {
@@ -95,6 +123,10 @@ export interface AdminUserDetail {
     members: number;
     enabledMembers: number;
   }[];
+  // Personal tournaments they created (first) or joined, newest first within
+  // each, at most ADMIN_TOURNAMENTS_LIMIT.
+  tournaments: AdminUserTournament[];
+  tournamentsTruncated: boolean;
   achievements: { id: string; unlockedTimestamp: string | null }[];
   counters: Record<string, number>;
   tokens: {
@@ -156,9 +188,10 @@ class AdminService {
     const week = new Date(now.getTime() - 7 * DAY_MS);
     const month = new Date(now.getTime() - 30 * DAY_MS);
 
-    const [users, apps, arenas, mcp] = await Promise.all([
-      pool.query({
-        text: `SELECT COUNT(*)::int as "total",
+    const [users, apps, arenas, mcp, tournaments, memberships] =
+      await Promise.all([
+        pool.query({
+          text: `SELECT COUNT(*)::int as "total",
                  SUM(CASE WHEN createdTimestamp >= $2 THEN 1 ELSE 0 END)::int as "signupsDay",
                  SUM(CASE WHEN createdTimestamp >= $3 THEN 1 ELSE 0 END)::int as "signupsWeek",
                  SUM(CASE WHEN createdTimestamp >= $4 THEN 1 ELSE 0 END)::int as "signupsMonth",
@@ -166,26 +199,44 @@ class AdminService {
                  SUM(CASE WHEN lastActiveAt >= $3 THEN 1 ELSE 0 END)::int as "activeWeek",
                  SUM(CASE WHEN lastActiveAt >= $4 THEN 1 ELSE 0 END)::int as "activeMonth"
                FROM account WHERE id <> $1`,
-        values: [DEMO_USER_ID, day, week, month],
-      }),
-      pool.query({
-        text: `SELECT COUNT(*)::int as "total",
+          values: [DEMO_USER_ID, day, week, month],
+        }),
+        pool.query({
+          text: `SELECT COUNT(*)::int as "total",
                  SUM(CASE WHEN updatedTimestamp >= $2 THEN 1 ELSE 0 END)::int as "updatedWeek"
                FROM app WHERE NOT deleted AND userId <> $1`,
-        values: [DEMO_USER_ID, week],
-      }),
-      pool.query({
-        text: 'SELECT COUNT(*)::int as "total" FROM arena WHERE userId <> $1',
-        values: [DEMO_USER_ID],
-      }),
-      pool.query({
-        text: `SELECT COUNT(DISTINCT userId)::int as "users" FROM oauth_token
+          values: [DEMO_USER_ID, week],
+        }),
+        pool.query({
+          text: 'SELECT COUNT(*)::int as "total" FROM arena WHERE userId <> $1',
+          values: [DEMO_USER_ID],
+        }),
+        pool.query({
+          text: `SELECT COUNT(DISTINCT userId)::int as "users" FROM oauth_token
                WHERE kind = 'refresh' AND expiresAt > $1`,
-        values: [now.getTime()],
-      }),
-    ]);
+          values: [now.getTime()],
+        }),
+        pool.query({
+          text: `SELECT COUNT(*)::int as "total",
+                 SUM(CASE WHEN createdTimestamp >= $2 THEN 1 ELSE 0 END)::int as "createdWeek",
+                 SUM(CASE WHEN createdTimestamp >= $3 THEN 1 ELSE 0 END)::int as "createdMonth",
+                 SUM(CASE WHEN endsAt <= $4 THEN 1 ELSE 0 END)::int as "ended",
+                 COUNT(DISTINCT ownerUserId)::int as "creators"
+               FROM tournament WHERE ownerUserId <> $1`,
+          values: [DEMO_USER_ID, week, month, now],
+        }),
+        pool.query({
+          text: `SELECT COUNT(*)::int as "total",
+                 SUM(CASE WHEN tm.userId <> t.ownerUserId THEN 1 ELSE 0 END)::int as "others"
+               FROM tournament_member tm JOIN tournament t ON t.id = tm.tournamentId
+               WHERE t.ownerUserId <> $1`,
+          values: [DEMO_USER_ID],
+        }),
+      ]);
     const u = users.rows[0] ?? {};
     const a = apps.rows[0] ?? {};
+    const t = tournaments.rows[0] ?? {};
+    const m = memberships.rows[0] ?? {};
     return {
       users: {
         total: num(u.total),
@@ -203,6 +254,14 @@ class AdminService {
       apps: { total: num(a.total), updatedWeek: num(a.updatedWeek) },
       arenas: { total: num(arenas.rows[0]?.total) },
       mcp: { users: num(mcp.rows[0]?.users) },
+      tournaments: {
+        total: num(t.total),
+        created: { week: num(t.createdWeek), month: num(t.createdMonth) },
+        creators: num(t.creators),
+        ended: num(t.ended),
+        memberships: num(m.total),
+        joinedByOthers: num(m.others),
+      },
     };
   };
 
@@ -267,6 +326,57 @@ class AdminService {
     });
   };
 
+  // The personal tournaments a user created or joined. Two queries however many
+  // there are (TournamentService.listForUser runs one per tournament), and only
+  // reads: it never loads a board, so it can't trigger the write-once snapshot
+  // the first board read after `endsAt` stores. `finalBoard` isn't selected.
+  private userTournaments = async (
+    userId: UserId,
+    now: Date
+  ): Promise<{ list: AdminUserTournament[]; truncated: boolean }> => {
+    const res = await pool.query({
+      text: `SELECT t.id as "id", t.name as "name", t.ownerUserId as "ownerUserId",
+               t.createdTimestamp as "createdTimestamp", t.endsAt as "endsAt",
+               tm.userId as "memberId"
+             FROM tournament t
+             LEFT JOIN tournament_member tm ON tm.tournamentId = t.id AND tm.userId = $1
+             WHERE t.ownerUserId = $1 OR tm.userId = $1
+             ORDER BY CASE WHEN t.ownerUserId = $1 THEN 0 ELSE 1 END, t.createdTimestamp DESC
+             LIMIT ${ADMIN_TOURNAMENTS_LIMIT + 1}`,
+      values: [userId],
+    });
+    const rows = res.rows.slice(0, ADMIN_TOURNAMENTS_LIMIT);
+    if (rows.length === 0) return { list: [], truncated: false };
+
+    const ids = rows.map((r) => String(r.id));
+    const counts = await pool.query({
+      text: `SELECT tournamentId as "tournamentId", COUNT(*)::int as "members"
+             FROM tournament_member
+             WHERE tournamentId IN (${ids.map((_, i) => `$${i + 1}`).join(', ')})
+             GROUP BY tournamentId`,
+      values: ids,
+    });
+    const members = new Map(
+      counts.rows.map((r) => [String(r.tournamentId), num(r.members)])
+    );
+    return {
+      list: rows.map((r) => {
+        const endsAt = iso(r.endsAt);
+        return {
+          id: String(r.id),
+          name: (r.name as string | null) ?? null,
+          createdTimestamp: iso(r.createdTimestamp),
+          endsAt,
+          ended: endsAt !== null && new Date(endsAt) <= now,
+          isOwner: String(r.ownerUserId) === userId,
+          joined: r.memberId != null,
+          members: members.get(String(r.id)) ?? 0,
+        };
+      }),
+      truncated: res.rows.length > ADMIN_TOURNAMENTS_LIMIT,
+    };
+  };
+
   userDetail = async (
     userId: UserId,
     now = new Date()
@@ -275,54 +385,63 @@ class AdminService {
     if (!row) return undefined;
 
     const starter = starterTest('source', 2);
-    const [identities, apps, arenas, members, achievements, counters, tokens] =
-      await Promise.all([
-        pool.query({
-          text: `SELECT source as "source", createdTimestamp as "createdTimestamp"
+    const [
+      identities,
+      apps,
+      arenas,
+      members,
+      achievements,
+      counters,
+      tokens,
+      tournaments,
+    ] = await Promise.all([
+      pool.query({
+        text: `SELECT source as "source", createdTimestamp as "createdTimestamp"
                  FROM identity WHERE userId = $1`,
-          values: [userId],
-        }),
-        pool.query({
-          text: `SELECT id as "id", name as "name", createdTimestamp as "createdTimestamp",
+        values: [userId],
+      }),
+      pool.query({
+        text: `SELECT id as "id", name as "name", createdTimestamp as "createdTimestamp",
                    updatedTimestamp as "updatedTimestamp", rating as "rating",
                    ratingGames as "ratingGames", ratingWins as "ratingWins",
                    COALESCE(broken, false) as "broken", ${starter.sql} as "starter",
                    (COALESCE(source, '') = '') as "empty"
                  FROM app WHERE userId = $1 AND NOT deleted`,
-          values: [userId, ...starter.values],
-        }),
-        pool.query({
-          text: `SELECT id as "id", createdTimestamp as "createdTimestamp"
+        values: [userId, ...starter.values],
+      }),
+      pool.query({
+        text: `SELECT id as "id", createdTimestamp as "createdTimestamp"
                  FROM arena WHERE userId = $1`,
-          values: [userId],
-        }),
-        pool.query({
-          text: `SELECT arena_member.arenaId as "arenaId", COUNT(*)::int as "members",
+        values: [userId],
+      }),
+      pool.query({
+        text: `SELECT arena_member.arenaId as "arenaId", COUNT(*)::int as "members",
                    SUM(CASE WHEN arena_member.enabled THEN 1 ELSE 0 END)::int as "enabled"
                  FROM arena_member JOIN arena ON arena.id = arena_member.arenaId
                  WHERE arena.userId = $1 GROUP BY arena_member.arenaId`,
-          values: [userId],
-        }),
-        pool.query({
-          text: `SELECT achievementId as "id", unlockedTimestamp as "unlockedTimestamp"
+        values: [userId],
+      }),
+      pool.query({
+        text: `SELECT achievementId as "id", unlockedTimestamp as "unlockedTimestamp"
                  FROM achievement WHERE userId = $1`,
-          values: [userId],
-        }),
-        pool.query({
-          text: 'SELECT counter as "counter", value as "value" FROM user_counter WHERE userId = $1',
-          values: [userId],
-        }),
-        // Live tokens only. The hash is never selected; the client's info JSON
-        // is read solely for its display name (it can also carry a confidential
-        // client's secret, which must not leave this function).
-        pool.query({
-          text: `SELECT oauth_token.kind as "kind", oauth_token.createdTimestamp as "createdTimestamp",
+        values: [userId],
+      }),
+      pool.query({
+        text: 'SELECT counter as "counter", value as "value" FROM user_counter WHERE userId = $1',
+        values: [userId],
+      }),
+      // Live tokens only. The hash is never selected; the client's info JSON
+      // is read solely for its display name (it can also carry a confidential
+      // client's secret, which must not leave this function).
+      pool.query({
+        text: `SELECT oauth_token.kind as "kind", oauth_token.createdTimestamp as "createdTimestamp",
                    oauth_token.expiresAt as "expiresAt", oauth_client.info as "info"
                  FROM oauth_token LEFT JOIN oauth_client ON oauth_client.clientId = oauth_token.clientId
                  WHERE oauth_token.userId = $1 AND oauth_token.expiresAt > $2`,
-          values: [userId, now.getTime()],
-        }),
-      ]);
+        values: [userId, now.getTime()],
+      }),
+      this.userTournaments(userId, now),
+    ]);
 
     const memberCounts = new Map(
       members.rows.map((r) => [
@@ -373,6 +492,8 @@ class AdminService {
         .sort((x, y) =>
           (x.createdTimestamp ?? '').localeCompare(y.createdTimestamp ?? '')
         ),
+      tournaments: tournaments.list,
+      tournamentsTruncated: tournaments.truncated,
       achievements: achievements.rows.map((r) => ({
         id: String(r.id),
         unlockedTimestamp: iso(r.unlockedTimestamp),
