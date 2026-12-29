@@ -15,6 +15,7 @@ import {
   FaMoon,
   FaSignOutAlt,
   FaMedal,
+  FaRegCommentDots,
 } from 'react-icons/fa';
 import { colors } from '../util/colors';
 import { useDarkMode, toggleDarkMode } from '../util/theme';
@@ -26,6 +27,7 @@ import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { titleCase } from '../util/titleCase';
 import ArenaRoster from './arenaRoster';
+import FeedbackModal from './feedbackModal';
 
 interface AppLinkProps {
   arena: Arena;
@@ -183,6 +185,7 @@ export default function NavBar(props: NavBarProps) {
   const location = useLocation();
   const darkMode = useDarkMode();
   const [showRoster, setShowRoster] = useState(false);
+  const [showFeedback, setShowFeedback] = useState(false);
   // Control the collapsed (hamburger) menu ourselves so we can close it on
   // navigation. react-bootstrap otherwise keeps this state internally, and none
   // of our navigation paths — the top-level <Link>s, the NavDropdown.Item
@@ -322,6 +325,28 @@ export default function NavBar(props: NavBarProps) {
                 </NavDropdown>
               </>
             )}
+            <Navbar.Text>
+              {/* An icon on wide screens (the bar has no room for another word
+                  at laptop widths) and the word in the phone menu. */}
+              <OverlayTrigger
+                placement="bottom"
+                overlay={<Tooltip id="feedback">Send feedback</Tooltip>}
+              >
+                <button
+                  type="button"
+                  className="nav-link nav-feedback"
+                  style={{ padding: '0px' }}
+                  aria-label="Send feedback"
+                  onClick={() => {
+                    setExpanded(false);
+                    setShowFeedback(true);
+                  }}
+                >
+                  <FaRegCommentDots className="nav-feedback-icon" />
+                  <span className="nav-mobile-only">Feedback</span>
+                </button>
+              </OverlayTrigger>
+            </Navbar.Text>
           </Nav>
           <Nav className="nav-tools">
             <HelpSearch />
@@ -384,6 +409,11 @@ export default function NavBar(props: NavBarProps) {
           </Nav>
         </Navbar.Collapse>
       </Navbar>
+      <FeedbackModal
+        show={showFeedback}
+        onHide={() => setShowFeedback(false)}
+        signedIn={!!props.user}
+      />
       {props.user && (
         <ArenaRoster
           show={showRoster}

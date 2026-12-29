@@ -48,6 +48,7 @@ import watchArenaEndpoints from './api/watchArena';
 import leaderboardEndpoints from './api/leaderboard';
 import tournamentEndpoints from './api/tournament';
 import profileEndpoints from './api/profile';
+import feedbackEndpoints from './api/feedback';
 import publicAppEndpoints from './api/publicApp';
 import adminEndpoints from './api/admin';
 
@@ -165,6 +166,8 @@ app.use(tournamentEndpoints);
 // Own-profile achievements (GitHub #121). Sits outside the /api/user tree so the
 // /api/user/:userId route can't capture it; it gates itself with auth(true).
 app.use(profileEndpoints);
+// Player feedback (POST /api/feedback). Gates itself with auth(true).
+app.use(feedbackEndpoints);
 app.use(sessionEndpoints);
 // Admin control panel API (GitHub #469). Gates itself (auth(false) +
 // requireAdmin): a non-admin leaves the router and falls through to the SPA

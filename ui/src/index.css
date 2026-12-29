@@ -123,7 +123,9 @@ svg.motion-snap * {
    so no separate mobile handling is needed. */
 .topNavBar .nav-primary {
   align-items: center;
-  gap: 1.35rem;
+  /* Tight on purpose: the bar lives in the half-width content pane, and at laptop
+     widths a wider gap pushes the account menu out of view. */
+  gap: 1rem;
 }
 
 .topNavBar .nav-brand span {
@@ -195,6 +197,9 @@ svg.motion-snap * {
   /* The search box and light/dark toggle add clutter to the collapsed menu on
      phones; hide them there (the theme still follows the OS preference). */
   .topNavBar .nav-tools {
+    display: none;
+  }
+  .topNavBar .nav-feedback-icon {
     display: none;
   }
 }
@@ -762,4 +767,29 @@ body.dark .admin-badge-warn {
   border-radius: 50%;
   margin-right: 8px;
   vertical-align: middle;
+}
+
+/* Admin panel: one piece of player feedback. */
+.admin-feedback {
+  border: 1px solid var(--code-border);
+  border-radius: 8px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  overflow-wrap: anywhere;
+}
+.admin-feedback-message {
+  margin: 6px 0;
+  white-space: pre-wrap;
+}
+
+/* What the feedback form attaches, listed under the message box. */
+.feedback-context {
+  margin-top: 12px;
+  font-size: 0.85em;
+  opacity: 0.75;
+  overflow-wrap: anywhere;
+}
+.feedback-context ul {
+  margin: 0;
+  padding-left: 1.4em;
 }

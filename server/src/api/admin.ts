@@ -3,6 +3,10 @@ import os from 'node:os';
 import auth from '../middleware/auth';
 import { requireAdmin } from '../middleware/admin';
 import adminService, { AdminUserRow } from '../services/AdminService';
+import feedbackService, {
+  FEEDBACK_STATUSES,
+  FeedbackStatus,
+} from '../services/FeedbackService';
 import ladderService from '../services/LadderService';
 import rankedMatchService from '../services/RankedMatchService';
 import { collectMetrics } from '../util/metrics';
@@ -12,8 +16,9 @@ import { MAX_APPS_PER_USER, MAX_ARENAS_PER_USER } from '../util/limits';
 import { logger, LogEvent } from '../util/logger';
 
 // The admin control panel's API (GitHub #469), backing the UI's /admin page.
-// Read-only except one audited write, POST /api/admin/apps/:appId/reset (put
-// an app back in play on the ladder without an edit). One route returns app source (GET /api/admin/apps/:appId, for
+// Read-only except two audited writes: POST /api/admin/apps/:appId/reset (put
+// an app back in play on the ladder without an edit) and
+// POST /api/admin/feedback/:feedbackId/status (triage player feedback). One route returns app source (GET /api/admin/apps/:appId, for
 // debugging faults seen in the logs); every call to it is logged as
 // admin.source_view. Every route sits behind auth(false) + requireAdmin, which sends
 // anyone who isn't an admin out of this router entirely (see
@@ -363,6 +368,67 @@ router.post(
       'admin reset app ladder status'
     );
     res.json(result);
+  })
+);
+
+const isFeedbackStatus = (v: unknown): v is FeedbackStatus =>
+  FEEDBACK_STATUSES.includes(v as FeedbackStatus);
+
+const FEEDBACK_PAGE_SIZE = 50;
+
+// Player feedback of one status, newest first. The sender's email is included
+// only when they agreed to be emailed about it.
+router.get(
+  '/api/admin/feedback',
+  handle(async (req, res) => {
+    const status = isFeedbackStatus(req.query.status)
+      ? req.query.status
+      : 'new';
+    const page = Math.min(
+      10_000,
+      Math.max(0, parseInt(String(req.query.page ?? '0'), 10) || 0)
+    );
+    const [counts, items] = await Promise.all([
+      feedbackService.counts(),
+      feedbackService.list(
+        status,
+        FEEDBACK_PAGE_SIZE,
+        page * FEEDBACK_PAGE_SIZE
+      ),
+    ]);
+    res.json({ status, counts, pageSize: FEEDBACK_PAGE_SIZE, items });
+  })
+);
+
+// Triage: move one piece of feedback between new, done and archived. Same CSRF
+// position as the reset above.
+router.post(
+  '/api/admin/feedback/:feedbackId/status',
+  handle(async (req, res) => {
+    const feedbackId = String(req.params.feedbackId);
+    const status: unknown = req.body?.status;
+    if (!isFeedbackStatus(status)) {
+      res.status(400).json({ error: 'Unknown status' });
+      return;
+    }
+    if (
+      !isUuid(feedbackId) ||
+      !(await feedbackService.setStatus(feedbackId, status))
+    ) {
+      res.status(404).json({ error: 'No such feedback' });
+      return;
+    }
+    const admin = (req as Request & { user?: { getId(): string } }).user;
+    logger.info(
+      {
+        event: LogEvent.ADMIN_FEEDBACK_STATUS,
+        adminUserId: admin?.getId(),
+        feedbackId,
+        status,
+      },
+      'admin changed feedback status'
+    );
+    res.json({ id: feedbackId, status });
   })
 );
 

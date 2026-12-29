@@ -126,7 +126,7 @@ The public top-20 is `GET /api/leaderboard` (`api/leaderboard.ts`, unauthenticat
 
 ### Admin control panel (GitHub #469)
 
-A read-only, UI-only admin panel at `/admin` (tabs: Overview, Users, Ladder), reached by typing the URL; nothing in the app links to it, by choice, over `/api/admin/*` (`api/admin.ts`, queries in `services/AdminService.ts`). **There are deliberately no admin MCP tools** and no admin capability on bearer tokens.
+A UI-only admin panel at `/admin` (tabs: Overview, Users, Ladder, Apps, Feedback; read-only apart from two audited writes, the ladder reset and feedback triage), reached by typing the URL; nothing in the app links to it, by choice, over `/api/admin/*` (`api/admin.ts`, queries in `services/AdminService.ts`). **There are deliberately no admin MCP tools** and no admin capability on bearer tokens.
 
 - **Who is an admin is config, not data:** `ADMIN_EMAILS` (comma-separated, case-insensitive) in the EB environment, checked by `middleware/admin.ts` `isAdmin`. Unset means nobody. Local-dev mode makes the dev user an admin, with the same production re-check as the auth bypass.
 - **A non-admin can't tell it exists.** The router runs `auth(false)` + `requireAdmin`, and a non-admin (anonymous, signed in, or holding a bearer token) leaves the router via `next('router')` and gets the SPA fallback, exactly like an unknown path. That's why the page's probe (`util/admin.ts` `fetchIsAdmin`) accepts only the admin API's JSON and treats an HTML 200 as "not an admin". Non-admin hits are **not** logged as `auth.forbidden` (only a debug line): that event's alarm is for cross-user access, and a non-admin opening `/admin` would only add noise. `/admin` stays out of `STATIC_PAGES` and the sitemap (so it's `noindex`), and the page is its own lazy chunk.
@@ -135,6 +135,10 @@ A read-only, UI-only admin panel at `/admin` (tabs: Overview, Users, Ladder), re
 - **The ladder view reuses the matchmaker's own rules:** `LadderService.adminSnapshot` counts pairs with the same `pairCounts` helper `pickPair` uses, so the panel can't drift from what's enforced. The "why isn't this app in the pool?" reasons in `api/admin.ts` mirror `getLadderCandidates` by hand; an `unknown` reason means they've drifted.
 - Per-user caps now live in `util/limits.ts`, shared by the REST routes, the MCP tools and the panel's "near a cap" filter.
 - **pg-mem quirk (local dev only):** pg-mem evaluates `DEFAULT CURRENT_TIMESTAMP` once at `CREATE TABLE`, not per insert, so locally every new `ranked_match` row looks older than the apps' last edit and is retired right after it's recorded. The panel's local match counts therefore read 0. Real Postgres is unaffected.
+
+### Player feedback
+
+The navbar's "Feedback" item opens a form (`ui/src/components/feedbackModal.tsx`) that posts to `POST /api/feedback` (`api/feedback.ts`, `services/FeedbackService.ts`), read and triaged (new / done / archived) in the admin panel's Feedback tab. Signed-in only; a signed-out visitor gets the contact email instead. The form **lists everything it attaches** (page path without query string, app id, site version, user agent) and the privacy policy repeats that list, so attaching anything new means changing all three. Never attach bot source. The sender's email is returned by the admin list only when they ticked "OK to email me". `event=feedback.submitted` is logged without the message text, so an alarm can notify on it.
 
 ### SEO (public pages)
 

@@ -1,16 +1,18 @@
 # Privacy Policy
 
-Last updated: December 6, 2026
+Last updated: December 29, 2026
 
 RobocodeJs ([https://robocodejs.com](https://robocodejs.com)) is a browser-based programming game where you write JavaScript bots that battle in an arena. This policy describes what data the service actually collects, what it's used for, and what control you have over it. We've kept it short and specific on purpose. There is no fine print.
 
-The short version: we collect the minimum needed to run the game, namely your Google sign-in profile, the bots and arenas you create, and standard server logs. We run no analytics or advertising, use exactly one cookie, and never sell your data or share it for marketing.
+The short version: we collect the minimum needed to run the game, namely your Google sign-in profile, the bots and arenas you create, any feedback you send us, and standard server logs. We run no analytics or advertising, use exactly one cookie, and never sell your data or share it for marketing.
 
 ## What we collect
 
 **Your Google profile.** Sign in with Google is the only sign-in method. When you sign in, Google shares your name, email address, and a link to your profile picture with us. We store your name, email, and that picture link with your account, along with when the account was created and when it was last active. The picture itself stays on Google's servers; your browser loads it directly from Google, and we never copy or host it. We require a verified email address to create an account, and we never see your Google password.
 
 **What you create.** Your bot programs (source code and names), your arenas, your match results and ratings, and any achievements you unlock are stored with your account. Your code is yours: you keep all rights to the bot code you write. By using the service you let us store and run it as needed to operate the game, whether in your own arenas, in arenas where other players field a bot you've shared, or in background ranked matches.
+
+**Feedback you send.** If you use the Feedback form, we store your message with your account, along with the page you were on, the app you had open (its ID, not its code), the site version, and your browser's identification string. The form lists these before you send. We only email you about it if you tick the box saying that's OK.
 
 **Server logs.** Like almost every web service, our servers log requests, including IP addresses, for rate limiting, abuse prevention, and debugging. Logs are operational data: we keep them for a short period and don't use them to profile you.
 

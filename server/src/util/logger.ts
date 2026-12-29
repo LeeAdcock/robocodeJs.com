@@ -39,6 +39,8 @@ export const LogEvent = {
   AUTH_TOKEN_REVOKED: 'auth.token.revoked', // API token removed
   ADMIN_SOURCE_VIEW: 'admin.source_view', // an admin read another user's app source (audit trail)
   ADMIN_APP_RESET: 'admin.app_reset', // an admin reset an app's ladder status (audit trail)
+  ADMIN_FEEDBACK_STATUS: 'admin.feedback_status', // an admin moved feedback between new/done/archived (audit trail)
+  FEEDBACK_SUBMITTED: 'feedback.submitted', // a player sent feedback (never includes the message)
   RATE_LIMITED: 'rate.limited', // request refused by a rate limiter (429/E022)
   MCP_TOOL: 'mcp.tool', // an MCP tool was invoked (audit trail; token = full control)
   MCP_TOOL_RESULT: 'mcp.tool.result', // an MCP tool finished (outcome + durationMs; diagnostics)

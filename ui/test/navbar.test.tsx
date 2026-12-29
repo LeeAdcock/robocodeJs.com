@@ -239,3 +239,18 @@ describe('NavBar badges link', () => {
     expect(screen.queryByText('Your badges')).toBeNull();
   });
 });
+
+describe('NavBar feedback', () => {
+  afterEach(cleanup);
+
+  it('opens the feedback form', () => {
+    render(
+      <MemoryRouter>
+        <NavBar {...baseProps} />
+      </MemoryRouter>
+    );
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Send feedback' }));
+    expect(screen.getByRole('dialog', { name: 'Send feedback' })).toBeTruthy();
+  });
+});
