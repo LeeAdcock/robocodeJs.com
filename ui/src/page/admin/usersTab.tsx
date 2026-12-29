@@ -439,14 +439,16 @@ function UserDetailBody({ detail }: { detail: AdminUserDetail }) {
             <tbody>
               {detail.tournaments.map((t) => (
                 <tr key={t.id}>
-                  <td>
+                  <td
+                    style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}
+                  >
                     <Link to={`/leaderboard/${t.id}`}>
                       {t.name ?? '(unnamed)'}
                     </Link>
                     {t.endsAt && (
-                      <Badge>
+                      <div className="admin-note" title={t.endsAt}>
                         {t.ended ? 'ended' : 'ends'} {formatDate(t.endsAt)}
-                      </Badge>
+                      </div>
                     )}
                   </td>
                   <td>
