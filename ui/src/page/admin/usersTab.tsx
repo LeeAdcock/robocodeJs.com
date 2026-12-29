@@ -434,7 +434,6 @@ function UserDetailBody({ detail }: { detail: AdminUserDetail }) {
                 <th>Role</th>
                 <th className="num">Members</th>
                 <th>Created</th>
-                <th>Ends</th>
               </tr>
             </thead>
             <tbody>
@@ -444,7 +443,11 @@ function UserDetailBody({ detail }: { detail: AdminUserDetail }) {
                     <Link to={`/leaderboard/${t.id}`}>
                       {t.name ?? '(unnamed)'}
                     </Link>
-                    {t.ended && <Badge>ended</Badge>}
+                    {t.endsAt && (
+                      <Badge>
+                        {t.ended ? 'ended' : 'ends'} {formatDate(t.endsAt)}
+                      </Badge>
+                    )}
                   </td>
                   <td>
                     {t.isOwner ? 'Creator' : 'Member'}
@@ -454,12 +457,11 @@ function UserDetailBody({ detail }: { detail: AdminUserDetail }) {
                   <td title={t.createdTimestamp ?? ''}>
                     {formatDate(t.createdTimestamp)}
                   </td>
-                  <td title={t.endsAt ?? ''}>{formatDate(t.endsAt)}</td>
                 </tr>
               ))}
               {detail.tournaments.length === 0 && (
                 <tr>
-                  <td colSpan={5}>No personal tournaments.</td>
+                  <td colSpan={4}>No personal tournaments.</td>
                 </tr>
               )}
             </tbody>

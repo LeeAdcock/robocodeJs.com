@@ -371,7 +371,7 @@ describe('AdminPage tabs', () => {
     expect(await screen.findByText('17')).toBeTruthy();
     expect(screen.getByText('3 created in 7 d · 8 in 30 d')).toBeTruthy();
     expect(screen.getByText('13')).toBeTruthy();
-    expect(screen.getByText('48 not the creator')).toBeTruthy();
+    expect(screen.getByText('48 besides the creators')).toBeTruthy();
     expect(screen.getByText(/Deleted ones leave no record/)).toBeTruthy();
   });
 
@@ -392,7 +392,7 @@ describe('AdminPage tabs', () => {
       .closest('tr')!.textContent;
     expect(joinedRow).toContain('Member');
     expect(joinedRow).toContain('21');
-    expect(joinedRow).not.toContain('ended');
+    expect(joinedRow).not.toMatch(/ended|ends/);
   });
 
   it('says so when a user has no tournaments, or more than are listed', async () => {

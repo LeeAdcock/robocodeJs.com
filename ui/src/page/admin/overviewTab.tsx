@@ -68,7 +68,7 @@ export default function OverviewTab() {
               <Tile
                 label="Memberships"
                 value={data.counts.tournaments.memberships}
-                sub={`${data.counts.tournaments.joinedByOthers} not the creator`}
+                sub={`${data.counts.tournaments.joinedByOthers} besides the creators`}
               />
               <Tile
                 label="Ended"
