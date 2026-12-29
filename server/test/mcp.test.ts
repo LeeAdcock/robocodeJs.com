@@ -362,6 +362,7 @@ describe('mcp tools', () => {
       stage: 'compile',
       errorCode: 'E017',
       message: 'Unexpected token',
+      hint: 'Look just before it.',
       timedOut: false,
     } as never);
     const client = await connect();
@@ -372,6 +373,7 @@ describe('mcp tools', () => {
 
     expect(res.isError).toBeFalsy();
     expect(JSON.parse(textOf(res)).errorCode).toBe('E017');
+    expect(JSON.parse(textOf(res)).hint).toBe('Look just before it.');
   });
 
   it('check_app_source resolves a saved bot by appId and enforces ownership', async () => {

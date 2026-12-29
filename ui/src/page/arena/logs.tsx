@@ -27,6 +27,7 @@ import {
 } from 'react-window';
 import { colors } from '../../util/colors';
 import { titleCase } from '../../util/titleCase';
+import HintText from '../../components/hintText';
 
 // Log console font-size bounds (mirrors the editor's zoom controls). Kept local
 // rather than imported from appEditor so this page doesn't pull in Ace.
@@ -44,6 +45,8 @@ interface LogEntry {
   level: number;
   levelName: string;
   msg: string;
+  // Advice the server attaches to common bot-code errors (GitHub #543).
+  hint?: string;
   time: number;
   // Synthetic match-lifecycle rows ('restart' | 'eliminated' | 'suddenDeath')
   // injected by useLogsStream.addLogMarker: rendered as divider rows, exempt
@@ -303,7 +306,9 @@ export default class Logs extends React.Component<LogsProps, LogsState> {
           ? `── ${record.msg} ──`
           : `[${record.time}] [${record.levelName.toUpperCase()}] ${
               record.name
-            } ${record.msg}${count > 1 ? ` ×${count}` : ''}`
+            } ${record.msg}${count > 1 ? ` ×${count}` : ''}${
+              record.hint ? `\n  Hint: ${record.hint}` : ''
+            }`
       )
       .join('\n');
     navigator.clipboard?.writeText(text).catch(() => undefined);
@@ -502,7 +507,7 @@ export default class Logs extends React.Component<LogsProps, LogsState> {
         ((!scope || record.appId === scope) &&
           !hidden.has(botKey(record.appId, record.botIndex)) &&
           // Free-text search matches what the user can actually see — the
-          // message and the bot name — not the serialized record (which would
+          // message, its hint, and the bot name — not the serialized record (which would
           // hit internal ids, levels, and timestamps).
           (!searchFilters || matchesSearch(record, this.state.search))));
 
@@ -1003,6 +1008,20 @@ export default class Logs extends React.Component<LogsProps, LogsState> {
                       ×{count}
                     </span>
                   )}
+                  {record.hint && (
+                    <div className="log-hint">
+                      Hint:{' '}
+                      <HintText
+                        text={record.hint}
+                        render={(text) =>
+                          highlightMatches(
+                            text,
+                            searchHighlights ? this.state.search : ''
+                          )
+                        }
+                      />
+                    </div>
+                  )}
                 </>
               )
             }
@@ -1145,7 +1164,8 @@ function matchesSearch(record: LogEntry, search: string): boolean {
   const q = search.toLowerCase();
   return (
     (record.msg ?? '').toLowerCase().includes(q) ||
-    (record.name ?? '').toLowerCase().includes(q)
+    (record.name ?? '').toLowerCase().includes(q) ||
+    (record.hint ?? '').toLowerCase().includes(q)
   );
 }
 

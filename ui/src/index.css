@@ -430,6 +430,24 @@ body.dark .log-level-chip .log-level-trace {
   background: rgba(255, 90, 90, 0.12);
 }
 
+/* Advice under a common error: quieter than the message it explains. It wraps
+   even when long lines don't, since cut-off advice is no use. */
+.logs .log-hint {
+  padding-left: 2em;
+  color: #9fd8b4;
+  white-space: normal;
+}
+.logs .log-hint code {
+  color: #ffffff;
+  font-size: inherit;
+}
+
+/* Code in a banner's hint: the default pink is hard to read on red. */
+.alert-danger code {
+  color: inherit;
+  font-weight: 600;
+}
+
 /* Landing cue for the next/prev error and match navigation. */
 .logs .log-jump {
   outline: 1px solid #ffd54f;

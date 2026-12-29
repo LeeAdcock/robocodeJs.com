@@ -345,7 +345,7 @@ export default class Bot implements Point, Orientated {
           // the bot keep playing. This mirrors the synchronous handler path (E003)
           // and the fire-and-forget settle path in compiler.ts, both of which
           // log-and-continue rather than killing the bot.
-          this.logger.warn(`${ErrorCodes.E019}: ${e}`);
+          compiler.logBotError(this, 'warn', ErrorCodes.E019, e);
           if (backpressured) eventPromiseMap.delete(event);
         });
       // `parked` resolves when the handler reaches its next await; the tick loop

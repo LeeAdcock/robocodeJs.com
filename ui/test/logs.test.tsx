@@ -16,6 +16,7 @@ interface Entry {
   levelName: string;
   msg: string;
   time: number;
+  hint?: string;
   // Lifecycle divider rows (see useLogsStream.addLogMarker).
   marker?: string;
 }
@@ -637,5 +638,35 @@ describe('Logs (per-bot filtering)', () => {
 
     expect(screen.queryByText('from bot one')).toBeNull();
     expect(screen.queryByText('from bot two')).toBeTruthy();
+  });
+});
+
+describe('Logs (error hints)', () => {
+  it('shows a hint under its message, as plain text, and only when present', () => {
+    const { container } = render(
+      <Logs
+        bots={bots}
+        playbackTime={Number.POSITIVE_INFINITY}
+        logEntries={{
+          logs: [
+            entry({ msg: 'boom', levelName: 'error' }),
+            entry({
+              msg: 'bot.setname is not a function',
+              hint: 'Did you mean `<b>bot.setName</b>`?',
+              levelName: 'error',
+            }),
+          ],
+          index: 2,
+        }}
+      />
+    );
+    const hints = container.querySelectorAll('.log-hint');
+    expect(hints).toHaveLength(1);
+    expect(hints[0].textContent).toBe('Hint: Did you mean <b>bot.setName</b>?');
+    // The backticks become styling; the markup inside them stays text.
+    expect(hints[0].querySelector('code')?.textContent).toBe(
+      '<b>bot.setName</b>'
+    );
+    expect(hints[0].querySelector('b')).toBeNull();
   });
 });
