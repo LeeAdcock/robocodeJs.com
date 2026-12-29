@@ -28,6 +28,15 @@ export interface AdminOverview {
     apps: { total: number; updatedWeek: number };
     arenas: { total: number };
     mcp: { users: number };
+    // Existing tournaments only: a deleted one leaves no record.
+    tournaments: {
+      total: number;
+      created: { week: number; month: number };
+      creators: number;
+      ended: number;
+      memberships: number;
+      joinedByOthers: number;
+    };
   };
   ladder: {
     enabled: boolean;
@@ -84,6 +93,17 @@ export interface AdminUserDetail {
     members: number;
     enabledMembers: number;
   }[];
+  tournaments: {
+    id: string;
+    name: string | null;
+    createdTimestamp: string | null;
+    endsAt: string | null;
+    ended: boolean;
+    isOwner: boolean;
+    joined: boolean;
+    members: number;
+  }[];
+  tournamentsTruncated: boolean;
   achievements: { id: string; unlockedTimestamp: string | null }[];
   counters: Record<string, number>;
   tokens: {

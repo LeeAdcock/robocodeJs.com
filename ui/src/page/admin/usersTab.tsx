@@ -418,6 +418,55 @@ function UserDetailBody({ detail }: { detail: AdminUserDetail }) {
         </div>
       </Section>
 
+      <Section
+        title={`Personal tournaments (${detail.tournaments.length}${detail.tournamentsTruncated ? '+' : ''})`}
+        note={
+          detail.tournamentsTruncated
+            ? `Showing the first ${detail.tournaments.length}, created ones first.`
+            : undefined
+        }
+      >
+        <div className="admin-table-wrap">
+          <table className="admin-table">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Role</th>
+                <th className="num">Members</th>
+                <th>Created</th>
+                <th>Ends</th>
+              </tr>
+            </thead>
+            <tbody>
+              {detail.tournaments.map((t) => (
+                <tr key={t.id}>
+                  <td>
+                    <Link to={`/leaderboard/${t.id}`}>
+                      {t.name ?? '(unnamed)'}
+                    </Link>
+                    {t.ended && <Badge>ended</Badge>}
+                  </td>
+                  <td>
+                    {t.isOwner ? 'Creator' : 'Member'}
+                    {!t.joined && ' (left)'}
+                  </td>
+                  <td className="num">{t.members}</td>
+                  <td title={t.createdTimestamp ?? ''}>
+                    {formatDate(t.createdTimestamp)}
+                  </td>
+                  <td title={t.endsAt ?? ''}>{formatDate(t.endsAt)}</td>
+                </tr>
+              ))}
+              {detail.tournaments.length === 0 && (
+                <tr>
+                  <td colSpan={5}>No personal tournaments.</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </Section>
+
       <Section title="MCP sign-ins">
         {detail.tokens.length === 0 ? (
           <p className="admin-note">None live.</p>

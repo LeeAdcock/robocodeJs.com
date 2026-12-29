@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeAll } from 'vitest';
+import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
 
 // AdminService (GitHub #469) against a real pg-mem database, not a mocked pool:
 // what matters is that its SQL actually runs on the dev/test engine (no FILTER,
@@ -12,7 +12,11 @@ vi.mock('../src/util/db', async () => {
 });
 
 import pool from '../src/util/db';
-import adminService from '../src/services/AdminService';
+import adminService, {
+  ADMIN_TOURNAMENTS_LIMIT,
+} from '../src/services/AdminService';
+// Imported for its DDL too: the tournament tables here are the real ones.
+import tournamentService from '../src/services/TournamentService';
 import rankedMatchService from '../src/services/RankedMatchService';
 import { DEMO_USER_ID } from '../src/types/user';
 import { STARTER_BOTS } from '../src/util/starterBots';
@@ -188,6 +192,148 @@ describe('AdminService (pg-mem)', () => {
     expect(json).not.toContain(STARTER_BOTS[0].source.slice(0, 40));
     expect(json).not.toContain('shh');
     expect(json).not.toContain('"h1"');
+  });
+
+  describe('personal tournaments', () => {
+    const CAROL = '33333333-3333-3333-3333-333333333333';
+    const t = (n: number) =>
+      `eeeeeeee-0000-0000-0000-${String(n).padStart(12, '0')}`;
+    const tournament = (
+      id: string,
+      name: string,
+      owner: string,
+      created: Date,
+      endsAt: Date | null = null
+    ) =>
+      pool.query({
+        text: 'INSERT INTO tournament(id, name, ownerUserId, createdTimestamp, endsAt) VALUES ($1,$2,$3,$4,$5)',
+        values: [id, name, owner, created, endsAt],
+      });
+
+    beforeEach(async () => {
+      await pool.query('DELETE FROM tournament_member');
+      await pool.query('DELETE FROM tournament');
+    });
+
+    const seed = async () => {
+      // Alice: one current, one ended (which she has left). Bob: one ended,
+      // joined by Alice. Carol: one neither of them is in.
+      await tournament(t(1), 'Current', ALICE, daysAgo(2), daysAgo(-5));
+      await tournament(t(2), 'Old', ALICE, daysAgo(20), daysAgo(1));
+      await tournament(t(3), 'Bobs', BOB, daysAgo(1), daysAgo(0.5));
+      await tournament(t(4), 'Other', CAROL, daysAgo(60));
+      await tournamentService.join(t(1), ALICE);
+      await tournamentService.join(t(1), BOB);
+      await tournamentService.join(t(1), CAROL);
+      await tournamentService.join(t(2), BOB);
+      await tournamentService.join(t(3), ALICE);
+      await tournamentService.join(t(3), BOB);
+      await tournamentService.join(t(4), CAROL);
+    };
+
+    it('overview() counts tournaments, creators and memberships', async () => {
+      await seed();
+      await tournament(t(5), 'Demo', DEMO_USER_ID, daysAgo(1));
+      await tournamentService.join(t(5), DEMO_USER_ID);
+      expect((await adminService.overview(NOW)).tournaments).toEqual({
+        total: 4,
+        created: { week: 2, month: 3 },
+        creators: 3,
+        ended: 2,
+        memberships: 7,
+        joinedByOthers: 4,
+      });
+      // Deleting leaves nothing to count, which is why the UI says so.
+      await tournamentService.delete(t(1));
+      expect((await adminService.overview(NOW)).tournaments).toMatchObject({
+        total: 3,
+        created: { week: 1, month: 2 },
+        memberships: 4,
+      });
+    });
+
+    it('overview() is all zeros with no tournaments', async () => {
+      expect((await adminService.overview(NOW)).tournaments).toEqual({
+        total: 0,
+        created: { week: 0, month: 0 },
+        creators: 0,
+        ended: 0,
+        memberships: 0,
+        joinedByOthers: 0,
+      });
+    });
+
+    it('userDetail() lists created before joined, and only their own', async () => {
+      await seed();
+      const d = (await adminService.userDetail(ALICE, NOW))!;
+      expect(d.tournamentsTruncated).toBe(false);
+      expect(d.tournaments).toEqual([
+        {
+          id: t(1),
+          name: 'Current',
+          createdTimestamp: daysAgo(2).toISOString(),
+          endsAt: daysAgo(-5).toISOString(),
+          ended: false,
+          isOwner: true,
+          joined: true,
+          members: 3,
+        },
+        expect.objectContaining({
+          id: t(2),
+          ended: true,
+          isOwner: true,
+          joined: false, // created it, then left
+          members: 1,
+        }),
+        // Newer than both of hers, but joined ones come after created ones.
+        expect.objectContaining({
+          id: t(3),
+          ended: true,
+          isOwner: false,
+          joined: true,
+          members: 2,
+        }),
+      ]);
+    });
+
+    it('userDetail() is an empty list for a user with none', async () => {
+      await tournament(t(4), 'Other', CAROL, daysAgo(60));
+      const d = (await adminService.userDetail(BOB, NOW))!;
+      expect(d.tournaments).toEqual([]);
+      expect(d.tournamentsTruncated).toBe(false);
+    });
+
+    it('writes nothing: an ended tournament’s final board stays unset', async () => {
+      await seed();
+      const query = vi.spyOn(pool, 'query');
+      await adminService.overview(NOW);
+      await adminService.userDetail(ALICE, NOW);
+      const sql = query.mock.calls.map(
+        ([q]) => (q as unknown as { text: string }).text
+      );
+      query.mockRestore();
+      expect(sql.length).toBeGreaterThan(0);
+      for (const s of sql) expect(s).toMatch(/^\s*SELECT/);
+      expect((await tournamentService.get(t(3)))!.finalBoard).toBeNull();
+    });
+
+    it('bounds the list, keeping created ones, in a fixed number of queries', async () => {
+      await tournament(t(0), 'Mine', ALICE, daysAgo(90));
+      for (let i = 1; i <= ADMIN_TOURNAMENTS_LIMIT; i++) {
+        await tournament(t(i), `T${i}`, BOB, daysAgo(i / 10));
+        await tournamentService.join(t(i), ALICE);
+      }
+      const query = vi.spyOn(pool, 'query');
+      const d = (await adminService.userDetail(ALICE, NOW))!;
+      const n = query.mock.calls.filter(([q]) =>
+        (q as unknown as { text: string }).text.includes('tournament')
+      ).length;
+      query.mockRestore();
+      expect(n).toBe(2);
+      expect(d.tournaments).toHaveLength(ADMIN_TOURNAMENTS_LIMIT);
+      expect(d.tournamentsTruncated).toBe(true);
+      expect(d.tournaments[0].id).toBe(t(0));
+    });
   });
 
   it('userDetail() is undefined for an unknown user or the demo account', async () => {

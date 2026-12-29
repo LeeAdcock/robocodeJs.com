@@ -50,6 +50,34 @@ export default function OverviewTab() {
             </div>
           </Section>
 
+          <Section
+            title="Personal tournaments"
+            note="Tournaments that exist now. Deleted ones leave no record, so they aren’t counted."
+          >
+            <div className="admin-tiles">
+              <Tile
+                label="Tournaments"
+                value={data.counts.tournaments.total}
+                sub={`${data.counts.tournaments.created.week} created in 7 d · ${data.counts.tournaments.created.month} in 30 d`}
+              />
+              <Tile
+                label="Creators"
+                value={data.counts.tournaments.creators}
+                sub="users with at least one"
+              />
+              <Tile
+                label="Memberships"
+                value={data.counts.tournaments.memberships}
+                sub={`${data.counts.tournaments.joinedByOthers} not the creator`}
+              />
+              <Tile
+                label="Ended"
+                value={data.counts.tournaments.ended}
+                sub="past their end date"
+              />
+            </div>
+          </Section>
+
           <Section title="Ladder">
             <div className="admin-tiles">
               <Tile
