@@ -64,7 +64,7 @@ Yes. Every bot your scan detects receives a `DETECTED` event at that moment. Sca
 
 ## Why isn't my app on the Global Rankings?
 
-To enter the background ladder an app must have real (non-empty) source, not be flagged broken, not be an untouched starter bot, and both the app and its owner must have been active in the last 3 months, and it appears on the board only after its first ranked match. See [how the rankings work](/rankings).
+To enter the background ladder an app must have real (non-empty) source, not be flagged broken, not be an untouched starter bot, and both the app and its owner must have been active in the last 3 months (a top-10 app stays in without edits, as long as its owner is active), and it appears on the board only after its first ranked match. See [how the rankings work](/rankings).
 
 ## Can other players see my source code?
 

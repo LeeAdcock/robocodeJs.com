@@ -217,7 +217,9 @@ router.get(
 
 // Why an app outside the ladder pool isn't in it, by the same rules as
 // AppService.getLadderCandidates plus the untouched-starter filter. 'unknown'
-// would mean the two have drifted apart, and is shown rather than hidden.
+// would mean the two have drifted apart, and is shown rather than hidden. A
+// stale app in the board's top 10 is still in the pool, so it never gets here
+// for being stale alone.
 type IneligibleReason =
   'empty' | 'starter' | 'broken' | 'stale-app' | 'stale-owner' | 'unknown';
 

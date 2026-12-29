@@ -72,7 +72,7 @@ Clubs and meetups can do the same with a longer-lived board. Since joining is pe
 
 **Can I be in more than one?** Yes. Join as many as people send you links to. Each one shows your bots among a different group.
 
-**I joined but my bot isn't listed.** It hasn't played a ranked match yet, or it isn't eligible: empty, not compiling, an untouched starter, or not edited in the last three months. Give a new bot a few hours. The rules are spelled out on the [rankings page](/rankings).
+**I joined but my bot isn't listed.** It hasn't played a ranked match yet, or it isn't eligible: empty, not compiling, an untouched starter, or not edited in the last three months (unless it's in the global top 10). Give a new bot a few hours. The rules are spelled out on the [rankings page](/rankings).
 
 **Can I invite someone without them having an account?** They can view the board from the link without signing in, but joining requires an account, because joining means "add my bots," and they need bots.
 

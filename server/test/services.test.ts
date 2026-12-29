@@ -475,11 +475,12 @@ describe('AppService', () => {
     } as never);
     const candidates = await appService.getLadderCandidates();
     expect(candidates[0]).toMatchObject({ appId: 'a1', rating: 1600 });
-    const [{ text, values }] = query.mock.calls[0] as [
+    const [{ text, values }] = query.mock.lastCall as unknown as [
       { text: string; values: unknown[] },
     ];
+    // The board scan ran first and ranked a1, so it is passed as a top app.
     expect(text).toContain('app.userId <> $1');
-    expect(values).toEqual([DEMO_USER_ID]);
+    expect(values).toEqual([DEMO_USER_ID, 'a1']);
   });
 
   it('setSource() clears the broken flag', async () => {
