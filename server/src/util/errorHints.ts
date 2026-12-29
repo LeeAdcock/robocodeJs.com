@@ -1,4 +1,9 @@
-import { analyzeSource, BOT_API_GLOBALS, SourceAnalysis } from './sourceLint';
+import {
+  analyzeSource,
+  BOT_API_GLOBALS,
+  SourceAnalysis,
+  UndeclaredUse,
+} from './sourceLint';
 
 // Beginner-friendly hints for the most common bot-code errors (GitHub #543).
 //
@@ -13,9 +18,10 @@ import { analyzeSource, BOT_API_GLOBALS, SourceAnalysis } from './sourceLint';
 // a single edit, and the source is parsed at most once per SourceScan.
 
 const MAX_MESSAGE_LENGTH = 500;
-// Parsing runs on the main thread and can take a second for the largest source
-// an app may have (256 KB), so big sources only get hints that don't need it.
-const MAX_PARSED_SOURCE = 40_000;
+// Parsing blocks the main thread, so sources past this length (characters) only
+// get the hints that don't need it. Measured: about 50 ms at this size for the
+// worst source tried, a few ms for ordinary code. The largest sample is 3,200.
+export const MAX_PARSED_SOURCE = 10_000;
 
 // The bot API by object, used for "did you mean". Hand-kept, but
 // errorHints.test.ts walks the real isolate and fails if this drifts.
@@ -200,14 +206,35 @@ const undeclaredHint = (name: string, scan?: SourceScan) => {
       `can't be used here. To share it, declare it outside both, or store it ` +
       `as \`this.${name}\`.`
     );
-  // Usually a missing handler parameter rather than a miscased `Event`.
-  if (name === 'event') return undefined;
-  const names = [...found.visible, ...KNOWN_NAMES];
-  return didYouMean(
-    only([...names, ...API_PATHS], (n) => flat(n) === flat(name)) ??
-      only(API_PATHS, (path) => path.endsWith(`.${name}`)) ??
-      only(names, (n) => isTypo(n, name))
-  );
+  const assigned = found.use === 'assigned';
+  // Something being assigned to is meant as a variable, never as part of the API.
+  const known = assigned ? [] : KNOWN_NAMES;
+  const paths = assigned ? [] : API_PATHS;
+  const names = [...found.visible, ...known];
+  // `event` is usually a missing handler parameter, not a miscased `Event`.
+  const suggestion =
+    name === 'event'
+      ? undefined
+      : (only([...names, ...paths], (n) => flat(n) === flat(name)) ??
+        only(paths, (path) => path.endsWith(`.${name}`)) ??
+        only(names, (n) => isTypo(n, name)));
+  return didYouMean(suggestion) ?? undeclaredAdvice(name, found.use);
+};
+
+// With no name to suggest, what helps depends on how the name is used.
+const undeclaredAdvice = (name: string, use: UndeclaredUse) => {
+  switch (use) {
+    case 'assigned':
+      return `If \`${name}\` is a new variable, put \`let\` in front of it: \`let ${name}\`.`;
+    case 'called':
+      return `There is no function named \`${name}\` here. Check the spelling, and whether it needs something in front, such as \`bot.\`.`;
+    case 'text':
+      return `If \`${name}\` is text, put quotes around it: \`'${name}'\`. Otherwise, check the spelling.`;
+    case 'value':
+      return 'Check the spelling, or add quotes if this is text. A new variable needs `let` or `const` first.';
+    default:
+      return 'Check the spelling. A new variable needs `let` or `const` first.';
+  }
 };
 
 const notAFunctionHint = (path: string) => {
@@ -255,7 +282,7 @@ const notClonedHint = (what: string, scan?: SourceScan) => {
 // their code: a missing `}` is reported as "Unexpected token ')'". Those cases
 // need different advice from the same message inside the author's code.
 const isPastEnd = (line: string, scan?: SourceScan) =>
-  !!scan && Number(line) > scan.lineCount;
+  !!scan && Number(line) > scan.lines.length;
 
 const closeParenHint = (line: string, scan?: SourceScan) =>
   isPastEnd(line, scan)
@@ -265,14 +292,85 @@ const closeParenHint = (line: string, scan?: SourceScan) =>
 const closeBraceHint = (line: string, scan?: SourceScan) => {
   if (!scan || !isPastEnd(line, scan))
     return 'Look just before this `}`. There may be one `}` too many, an unfinished line, or a `(` that was never closed.';
-  // An extra `}` ends the wrapper early, so V8 only notices at the wrapper's own
-  // `}`. Parsing the source without the wrapper finds the real one.
-  const error = scan.analysis.syntaxError;
-  if (error?.message === 'Unexpected token }')
-    return `The \`}\` on line ${error.line} doesn't match any \`{\`. Remove it, or add the \`{\` that is missing before it.`;
-  if (error?.message === 'Unexpected token')
+  if (scan.analysis.syntaxError?.message === 'Unexpected token')
     return 'The code ends too early. Look for a `(` or `[` that was never closed, or an unfinished last line.';
+  return strayBraceHint(line, scan);
+};
+
+// An extra `}` ends the wrapper early, so V8 carries on and blames whatever
+// comes next. Parsing the source without the wrapper finds the real one.
+const strayBraceHint = (line: string, scan?: SourceScan) => {
+  const error = scan?.analysis.syntaxError;
+  return error?.message === 'Unexpected token }' && error.line < Number(line)
+    ? `The \`}\` on line ${error.line} doesn't match any \`{\`. Remove it, or add the \`{\` that is missing before it.`
+    : undefined;
+};
+
+// "Invalid or unexpected token" covers several unrelated mistakes; the parser
+// says which. Without its answer there is nothing sure to say.
+const invalidTokenHint = (line: string, scan?: SourceScan) => {
+  const error = scan?.analysis.syntaxError;
+  if (error?.line !== Number(line)) return undefined;
+  if (error.message === 'Unterminated string constant')
+    return 'Text on this line has an opening quote but no matching closing quote. Start and end it with the same kind of quote.';
+  if (error.message === 'Identifier directly after number')
+    return "A number runs straight into a letter here. Names can't start with a number.";
+  if (/^Unexpected character '[\u2018\u2019\u201c\u201d]'$/.test(error.message))
+    return "Curly quotes don't work in code. Replace them with straight ones: `'` or `\"`.";
+  if (error.message.startsWith('Unexpected character '))
+    return "There is a character here that code can't use. If this was copied from somewhere, delete that part and type it again.";
   return undefined;
+};
+
+// 'don't': the apostrophe ends the text, so a letter directly follows a quote.
+const apostropheHint = (scan?: SourceScan) => {
+  const error = scan?.analysis.syntaxError;
+  if (!scan || !error) return undefined;
+  const at = error.column - 1;
+  return /^\w'[a-z]$/.test(scan.lines[error.line - 1].slice(at - 2, at + 1))
+    ? 'Text in single quotes ends at the next `\'`, even an apostrophe. If the text contains one, use double quotes around it: `"don\'t"`.'
+    : undefined;
+};
+
+const KEYWORDS = [
+  'const',
+  'let',
+  'var',
+  'function',
+  'return',
+  'while',
+  'async',
+];
+const OPERATORS: Record<string, string> = { and: '&&', or: '||' };
+
+// Two words in a row where JavaScript allows only one. The word before the
+// unexpected one often says what was meant.
+const unexpectedNameHint = (name: string, line: string, scan?: SourceScan) => {
+  const error = scan?.analysis.syntaxError;
+  if (!scan || !error) return undefined;
+  if (error.message !== `Unexpected token ${name}`)
+    return strayBraceHint(line, scan);
+  if (Object.hasOwn(OPERATORS, name))
+    return `JavaScript writes \`${name}\` as \`${OPERATORS[name]}\`.`;
+  const before = scan.lines[error.line - 1].slice(0, error.column - 1);
+  // Bounded, so a very long line can't make the search slow.
+  const previous = /(?:^|[^\w$.])([\w$.]+)\s+$/.exec(before.slice(-80))?.[1];
+  if (previous) {
+    if (previous === 'if' || previous === 'while')
+      return `\`${previous}\` needs its condition in parentheses: \`${previous} (...) { ... }\`.`;
+    if (Object.hasOwn(BOT_API, previous) && BOT_API[previous].includes(name))
+      return didYouMean(`${previous}.${name}`);
+    const keyword = only(
+      KEYWORDS,
+      (k) =>
+        k !== previous && (k === previous.toLowerCase() || isTypo(k, previous))
+    );
+    if (keyword) return didYouMean(keyword);
+  }
+  return (
+    apostropheHint(scan) ??
+    `Look just before \`${name}\`. A comma, a quote, a line break, or an operator such as \`+\` may be missing there.`
+  );
 };
 
 // --- the table ------------------------------------------------------------
@@ -302,8 +400,21 @@ const RULES: Rule[] = [
   ],
   [
     /^missing \) after argument list \(line \d+, char \d+\)$/,
-    () =>
+    (_, scan) =>
+      apostropheHint(scan) ??
       'Something is missing in this function call. Look for a missing `)`, a missing comma between values, or a missing quote around text.',
+  ],
+  [
+    /^Invalid or unexpected token \(line (\d+), char \d+\)$/,
+    (m, scan) => invalidTokenHint(m[1], scan),
+  ],
+  [
+    /^Unexpected identifier '([A-Za-z_$][\w$]*)' \(line (\d+), char \d+\)$/,
+    (m, scan) => unexpectedNameHint(m[1], m[2], scan),
+  ],
+  [
+    /^Unexpected [^\n]+ \(line (\d+), char \d+\)$/,
+    (m, scan) => strayBraceHint(m[1], scan),
   ],
   [
     /^await is only valid in async functions\b/,
@@ -322,7 +433,8 @@ const RULES: Rule[] = [
 ];
 
 // An app's source, parsed the first time a hint needs it and then remembered,
-// so an error repeating every tick doesn't re-parse the source every tick.
+// so an error repeating every tick doesn't re-parse the source every tick. Get
+// one from scanSource.
 export class SourceScan {
   private parsed?: SourceAnalysis;
   constructor(readonly source: string) {}
@@ -338,10 +450,25 @@ export class SourceScan {
     return this.parsed;
   }
 
-  get lineCount(): number {
-    return this.source.split(/\r\n|[\n\r\u2028\u2029]/).length;
+  get lines(): string[] {
+    return this.source.split(/\r\n|[\n\r\u2028\u2029]/);
   }
 }
+
+// Recent scans by source, so the bots, arenas and restarts that load the same
+// failing source share one parse. Emptied when full rather than evicted in
+// order: all a miss costs is one more parse.
+const MAX_SCANS = 50;
+const scans = new Map<string, SourceScan>();
+
+export const scanSource = (source: string): SourceScan => {
+  let scan = scans.get(source);
+  if (!scan) {
+    if (scans.size >= MAX_SCANS) scans.clear();
+    scans.set(source, (scan = new SourceScan(source)));
+  }
+  return scan;
+};
 
 // A plain-text hint for an error message (as shown to the author, i.e. already
 // through cleanErrorMessage), or undefined when there is nothing sure to say.

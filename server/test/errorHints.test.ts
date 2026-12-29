@@ -1,3 +1,6 @@
+import fs from 'fs';
+import path from 'path';
+import { Linter } from 'eslint';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 
 vi.mock('../src/util/db', () => ({
@@ -13,7 +16,9 @@ import { logger, LogEvent } from '../src/util/logger';
 import {
   BOT_API,
   hintFor,
+  MAX_PARSED_SOURCE,
   nameApiFunctions,
+  scanSource,
   SourceScan,
 } from '../src/util/errorHints';
 import { makeSimEnv } from './simEnv';
@@ -90,6 +95,79 @@ describe('syntax error hints (real V8 messages)', () => {
       /missing comma/,
     ],
     [
+      'an apostrophe in single quotes',
+      "console.log('don't fire')",
+      /^missing \) after argument list \(/,
+      /use double quotes around it/,
+    ],
+    [
+      'a missing quote',
+      'bot.setName("Rusty)',
+      'Invalid or unexpected token (line 1, char 34)',
+      /no matching closing quote/,
+    ],
+    [
+      'mismatched quotes',
+      `bot.setName("Rusty')`,
+      /^Invalid or unexpected token \(/,
+      /same kind of quote/,
+    ],
+    [
+      'curly quotes',
+      'bot.setName(\u201cRusty\u201d)',
+      /^Invalid or unexpected token \(/,
+      /^Curly quotes/,
+    ],
+    [
+      'a name starting with a number',
+      'const 2fast = 5',
+      /^Invalid or unexpected token \(/,
+      /can't start with a number/,
+    ],
+    [
+      'a pasted invisible character',
+      'bot.turn(5)\u200b',
+      /^Invalid or unexpected token \(/,
+      /type it again/,
+    ],
+    [
+      'a missing comma in an object',
+      'const a = { x: 1 y: 2 }',
+      "Unexpected identifier 'y' (line 1, char 39)",
+      /^Look just before `y`\. A comma/,
+    ],
+    [
+      'a missing dot',
+      'bot turn(5)',
+      /^Unexpected identifier 'turn' \(/,
+      /^Did you mean `bot\.turn`\?$/,
+    ],
+    [
+      'a misspelt keyword',
+      'cosnt speed = 5',
+      /^Unexpected identifier 'speed' \(/,
+      /^Did you mean `const`\?$/,
+    ],
+    [
+      'if without parentheses',
+      'if x > 5 { bot.turn(5) }',
+      /^Unexpected identifier 'x' \(/,
+      /^`if` needs its condition in parentheses/,
+    ],
+    [
+      'a word operator',
+      'const x = 1\nif (x > 0 and x < 5) {}',
+      /^Unexpected identifier 'and' \(line 2,/,
+      /as `&&`/,
+    ],
+    [
+      // The extra brace, not the innocent word after it.
+      'an extra } earlier in the code',
+      'bot.turn(5)\n}\nbot.turn(6)',
+      "Unexpected identifier 'bot' (line 3, char 1)",
+      /^The `}` on line 2 doesn't match any `{`/,
+    ],
+    [
       'await outside async',
       handler('  await bot.turn(5)'),
       'await is only valid in async functions and the top level bodies of modules (line 2, char 3)',
@@ -102,6 +180,12 @@ describe('syntax error hints (real V8 messages)', () => {
     expect(result.message).toMatch(message);
     expect(result.hint).toMatch(hint);
   });
+});
+
+it('gives no hint when the parser cannot say what the token is', async () => {
+  const result = await compiler.check('bot.turn(5) \\');
+  expect(result.message).toMatch(/^Invalid or unexpected token/);
+  expect(result.hint).toBeUndefined();
 });
 
 describe('undeclared names', () => {
@@ -136,22 +220,57 @@ describe('undeclared names', () => {
     expect(await hint('Date.now()')).toContain('`clock.getTime()`');
   });
 
+  const VALUE =
+    'Check the spelling, or add quotes if this is text. A new variable needs `let` or `const` first.';
+
   it.each([
-    ['nothing similar', 'bot.setName(Rusty)'],
+    [
+      'text without quotes',
+      'bot.setName(Rusty)',
+      "If `Rusty` is text, put quotes around it: `'Rusty'`. Otherwise, check the spelling.",
+    ],
+    ['a value', 'if (closest) {}', VALUE],
+    [
+      'an assignment',
+      'target = 5',
+      'If `target` is a new variable, put `let` in front of it: `let target`.',
+    ],
+    [
+      'a name read before it is assigned',
+      'if (closest) {}\nclosest = 5',
+      'If `closest` is a new variable, put `let` in front of it: `let closest`.',
+    ],
+    [
+      // Not "Did you mean `bot.radar`?"
+      'a variable named like part of the API',
+      'radar = bot.radar',
+      'If `radar` is a new variable, put `let` in front of it: `let radar`.',
+    ],
+    [
+      'a property read',
+      'enemy.x',
+      'Check the spelling. A new variable needs `let` or `const` first.',
+    ],
+    [
+      'a call',
+      'isReady()',
+      'There is no function named `isReady` here. Check the spelling, and whether it needs something in front, such as `bot.`.',
+    ],
+  ])('advises on %s', async (_, source, text) => {
+    expect(await hint(source)).toBe(text);
+  });
+
+  it.each([
     ['a pair of coordinates', 'const enemyX = 1\nbot.turn(enemyY)'],
     ['numbered names', 'const pos1 = 1\nbot.turn(pos2)'],
     ['a longer name', 'const enemyX = 1\nbot.turn(enemy)'],
-    ['a member of several objects', 'isReady()'],
-    ['a missing `event` parameter', 'event.x'],
     ['a short name', 'const ax = 1\nbot.turn(ay)'],
-  ])('stays quiet about %s', async (_, source) => {
-    expect(await hint(source)).toBeUndefined();
-  });
-
-  it('gives no suggestion when two names are equally close', async () => {
-    expect(
-      await hint('const targetA1 = 1, tarrget = 2, targett = 3\ntarget')
-    ).toBeUndefined();
+    [
+      'two equally close names',
+      'const tarrget = 2, targett = 3\nbot.turn(target)',
+    ],
+  ])('suggests no name for %s', async (_, source) => {
+    expect(await hint(source)).toBe(VALUE);
   });
 
   it('leaves the parsed message format alone', async () => {
@@ -306,6 +425,24 @@ describe('untrusted input', () => {
     }
   });
 
+  it('parses the samples but not oversized sources', () => {
+    const dir = path.join(process.cwd(), '..', 'ui', 'public', 'samples');
+    for (const file of fs.readdirSync(dir).filter((f) => f.endsWith('.js')))
+      expect(
+        fs.readFileSync(path.join(dir, file), 'utf-8').length * 2,
+        file
+      ).toBeLessThan(MAX_PARSED_SOURCE);
+
+    const padded = (length: number) => 'missing;'.padEnd(length);
+    const message = 'missing is not defined';
+    expect(
+      hintFor(message, scanSource(padded(MAX_PARSED_SOURCE)))
+    ).toBeTruthy();
+    expect(
+      hintFor(message, scanSource(padded(MAX_PARSED_SOURCE + 1)))
+    ).toBeUndefined();
+  });
+
   it('does bounded work on hostile sources and messages', () => {
     const sources = [
       '('.repeat(250_000),
@@ -402,6 +539,21 @@ describe('live errors', () => {
       hint: 'Did you mean `speed`?',
     });
     async_.process.dispose();
+  });
+
+  it('never parses the source unless an error needs it, and then only once', async () => {
+    const verify = vi.spyOn(Linter.prototype, 'verify');
+    const good = await load(handler('bot.turn(5)'), 5);
+    await good.tick(3);
+    good.process.dispose();
+    const plain = await load('throw new Error("unexplained")', 5);
+    plain.process.dispose();
+    expect(verify).not.toHaveBeenCalled();
+
+    // Five bots, two loads (a restart, or a second arena): one parse.
+    const source = 'if (true) {}\nbot.turn(neverDeclared)';
+    for (let i = 0; i < 2; i++) (await load(source, 5)).process.dispose();
+    expect(verify).toHaveBeenCalledTimes(1);
   });
 
   it('gives an unexplained error no hint field', async () => {

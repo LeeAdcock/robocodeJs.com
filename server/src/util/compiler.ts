@@ -20,7 +20,7 @@ import { logBotFault, logger, LogEvent } from './logger';
 import { toApiHeading, toInternalHeading } from './geometry';
 import { parseMessage } from './message';
 import { lintUndeclared } from './sourceLint';
-import { hintFor, nameApiFunctions, SourceScan } from './errorHints';
+import { hintFor, nameApiFunctions, scanSource } from './errorHints';
 
 // Identifying context for a faulting bot, for the structured server log.
 const botCtx = (bot: Bot) => ({
@@ -643,9 +643,8 @@ const executeLoad = (process: Process, bot: Bot): Promise<unknown> => {
   // reboot button).
   return appService.get(process.getAppId()).then((app) => {
     if (!app) return;
-    // The app's bots share one scan, so a bad save is parsed once, not per bot.
-    if (process.sourceScan?.source !== app.getSource())
-      process.sourceScan = new SourceScan(app.getSource());
+    // Cheap: nothing is parsed unless an error needs explaining.
+    process.sourceScan = scanSource(app.getSource());
     const onError = (e: unknown) => {
       logBotError(bot, 'error', ErrorCodes.E017, e);
       bot.appCrashed = true;
@@ -1407,7 +1406,7 @@ const DRY_RUN_SENTINEL = 'dry-run';
 const check = async (source: string): Promise<CheckResult> => {
   const env = new Environment(new Arena(DRY_RUN_SENTINEL, DRY_RUN_SENTINEL));
   const process = new Process(DRY_RUN_SENTINEL, /* persisted */ false);
-  const scan = new SourceScan(source);
+  const scan = scanSource(source);
   const failure = (stage: 'compile' | 'load', e: unknown): CheckResult => {
     const message = cleanErrorMessage(
       e instanceof Error ? e.message : String(e)

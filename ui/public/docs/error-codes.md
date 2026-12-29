@@ -10,7 +10,7 @@ Where it helps, an entry includes a small example that triggers the code and a f
 
 Tip: search a code (e.g. `E017`) in the search box at the top of the site to jump straight to its entry here.
 
-Some common mistakes also come with a **hint** under the message: a likely cause, or the name you may have meant. The message itself is the exact error from JavaScript, so it's worth reading (and searching for) too. No hint just means the cause wasn't clear enough to suggest one.
+Some common mistakes also come with a **hint** under the message: a likely cause, such as text that is missing its quotes, or the name you may have meant. The message itself is the exact error from JavaScript, so it's worth reading (and searching for) too. No hint just means the cause wasn't clear enough to suggest one. Apps longer than about 10,000 characters get fewer hints.
 
 ## E001
 

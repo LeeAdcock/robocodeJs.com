@@ -662,8 +662,10 @@ describe('Logs (error hints)', () => {
     );
     const hints = container.querySelectorAll('.log-hint');
     expect(hints).toHaveLength(1);
-    expect(hints[0].textContent).toBe(
-      'Hint: Did you mean `<b>bot.setName</b>`?'
+    expect(hints[0].textContent).toBe('Hint: Did you mean <b>bot.setName</b>?');
+    // The backticks become styling; the markup inside them stays text.
+    expect(hints[0].querySelector('code')?.textContent).toBe(
+      '<b>bot.setName</b>'
     );
     expect(hints[0].querySelector('b')).toBeNull();
   });

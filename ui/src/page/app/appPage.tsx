@@ -22,6 +22,7 @@ import { titleCase } from '../../util/titleCase';
 import Arena from '../../types/arena';
 import App from '../../types/app';
 import { Emitter } from '../../util/emitter';
+import HintText from '../../components/hintText';
 
 interface AppPageProps {
   arena: Arena;
@@ -503,7 +504,7 @@ function AppEditorPage(props: AppPageProps) {
           {error}
           {hint?.text && hint.error === error && (
             <div>
-              <strong>Hint:</strong> {hint.text}
+              <strong>Hint:</strong> <HintText text={hint.text} />
             </div>
           )}
         </Alert>

@@ -1,4 +1,4 @@
-import { Linter, Scope } from 'eslint';
+import { Linter, Rule, Scope } from 'eslint';
 import globals from 'globals';
 
 // Static no-undef lint over bot source, run by compiler.check between the
@@ -78,11 +78,54 @@ export const lintUndeclared = (source: string): LintFinding[] => {
 
 export interface SourceAnalysis {
   // Where the raw source stops parsing, when it does.
-  syntaxError?: { message: string; line: number };
+  syntaxError?: { message: string; line: number; column: number };
   // Every undeclared name, with the author's own names in scope where it is
-  // first used, and whether the same name is declared in some other scope.
-  undeclared: Map<string, { visible: string[]; declaredElsewhere: boolean }>;
+  // first used, whether the same name is declared in some other scope, and how
+  // it is used.
+  undeclared: Map<
+    string,
+    { visible: string[]; declaredElsewhere: boolean; use: UndeclaredUse }
+  >;
 }
+
+// How an undeclared name is used: `name = 1`, `name()`, passed to something that
+// takes text, as a value in its own right, or some other way (`name.x`, `name++`).
+export type UndeclaredUse = 'assigned' | 'called' | 'text' | 'value' | 'other';
+
+const useOf = ({ identifier }: Scope.Reference): UndeclaredUse => {
+  // ESLint links every node to its parent while linting.
+  const node = identifier as Rule.Node;
+  const { parent } = node;
+  switch (parent?.type) {
+    case 'AssignmentExpression':
+      if (parent.left !== node) return 'value';
+      return parent.operator === '=' ? 'assigned' : 'other';
+    case 'ForOfStatement':
+    case 'ForInStatement':
+      return parent.left === node ? 'assigned' : 'other';
+    case 'CallExpression': {
+      if (parent.callee === node) return 'called';
+      const { callee } = parent;
+      return callee.type === 'MemberExpression' &&
+        callee.object.type === 'Identifier' &&
+        callee.property.type === 'Identifier' &&
+        (['console', 'logger'].includes(callee.object.name) ||
+          (callee.object.name === 'bot' && callee.property.name === 'setName'))
+        ? 'text'
+        : 'value';
+    }
+    case 'Property':
+      return parent.parent.type === 'ObjectPattern' ? 'other' : 'value';
+    case 'MemberExpression':
+    case 'UpdateExpression':
+    case 'NewExpression':
+    case 'ArrayPattern':
+    case 'ClassDeclaration':
+      return 'other';
+    default:
+      return 'value';
+  }
+};
 
 // The facts errorHints.ts needs about a source that failed. Same parse as
 // lintUndeclared, so the two can't disagree about what is undeclared.
@@ -94,6 +137,7 @@ export const analyzeSource = (source: string): SourceAnalysis => {
       syntaxError: {
         message: fatal.message.replace(/^Parsing error: /, ''),
         line: fatal.line,
+        column: fatal.column,
       },
       undeclared,
     };
@@ -102,8 +146,15 @@ export const analyzeSource = (source: string): SourceAnalysis => {
   const declared = (scope: Scope.Scope) =>
     scope.variables.filter((v) => v.defs.length > 0).map((v) => v.name);
   const everywhere = new Set(scopes.flatMap(declared));
-  for (const { identifier, from } of globalScope?.through ?? []) {
-    if (undeclared.has(identifier.name)) continue;
+  for (const reference of globalScope?.through ?? []) {
+    const { identifier, from } = reference;
+    const use = useOf(reference);
+    const seen = undeclared.get(identifier.name);
+    if (seen) {
+      // Assigned anywhere, it is meant as a variable everywhere.
+      if (use === 'assigned') seen.use = use;
+      continue;
+    }
     if (undeclared.size >= MAX_UNDECLARED_NAMES) break;
     const visible: string[] = [];
     for (let scope: Scope.Scope | null = from; scope; scope = scope.upper)
@@ -111,6 +162,7 @@ export const analyzeSource = (source: string): SourceAnalysis => {
     undeclared.set(identifier.name, {
       visible,
       declaredElsewhere: everywhere.has(identifier.name),
+      use,
     });
   }
   return { undeclared };

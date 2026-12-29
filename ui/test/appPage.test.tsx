@@ -338,7 +338,7 @@ describe('AppPage (bot editor)', () => {
       await screen.findByText(/E017: Unexpected end of input/)
     ).toBeTruthy();
     expect(screen.getByRole('alert').textContent).toContain(
-      'Hint: A `{` was <b>never</b> closed.'
+      'Hint: A { was <b>never</b> closed.'
     );
 
     // Second Check is clean → banner gone, success notice shown, and the editor

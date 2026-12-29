@@ -27,6 +27,7 @@ import {
 } from 'react-window';
 import { colors } from '../../util/colors';
 import { titleCase } from '../../util/titleCase';
+import HintText from '../../components/hintText';
 
 // Log console font-size bounds (mirrors the editor's zoom controls). Kept local
 // rather than imported from appEditor so this page doesn't pull in Ace.
@@ -1010,10 +1011,15 @@ export default class Logs extends React.Component<LogsProps, LogsState> {
                   {record.hint && (
                     <div className="log-hint">
                       Hint:{' '}
-                      {highlightMatches(
-                        record.hint,
-                        searchHighlights ? this.state.search : ''
-                      )}
+                      <HintText
+                        text={record.hint}
+                        render={(text) =>
+                          highlightMatches(
+                            text,
+                            searchHighlights ? this.state.search : ''
+                          )
+                        }
+                      />
                     </div>
                   )}
                 </>
