@@ -5,6 +5,7 @@ import Bot, { BOT_MAX_SPEED } from './bot';
 import ivm from 'isolated-vm';
 import Arena from './arena';
 import compiler from '../util/compiler';
+import type { SourceScan } from '../util/errorHints';
 
 import Simulation, { applyEliminations } from '../util/simulation';
 import appService from '../services/AppService';
@@ -28,6 +29,7 @@ export interface BotFault {
   code: string; // ErrorCodes value, e.g. "E017"
   kind: string; // where it happened: load | init | handler | timer | execute | catastrophic
   message: string;
+  hint?: string; // plain-text advice for common mistakes (util/errorHints.ts)
   line?: number;
   column?: number;
   timedOut: boolean;
@@ -50,6 +52,8 @@ interface PendingCommand {
 export class Process {
   public appId: AppId;
   public bots: Bot[] = [];
+  // The source the bots last loaded, for explaining their errors.
+  public sourceScan?: SourceScan;
 
   // Whether this process has a backing `app` row in the database. True for every
   // real arena/ladder process (its appId is a real uuid). False only for the

@@ -531,7 +531,8 @@ export const buildServer = (user: User): McpServer => {
         'throwaway sandbox and reports any syntax error, undeclared-variable ' +
         'lint finding (bots run in strict mode, so an undeclared variable ' +
         'throws at runtime), or load error (with its error code — see the ' +
-        'robocodejs://reference/error-codes resource). Pass `source` to check ' +
+        'robocodejs://reference/error-codes resource). Common mistakes also ' +
+        'carry a `hint`: advice on the likely cause. Pass `source` to check ' +
         'arbitrary code before creating an app, or `appId` to check a saved ' +
         'app. A clean result is `{ valid: true }`.',
       inputSchema: {
@@ -546,6 +547,7 @@ export const buildServer = (user: User): McpServer => {
         stage: z.enum(['compile', 'lint', 'load']).optional(),
         errorCode: z.string().optional(),
         message: z.string().optional(),
+        hint: z.string().optional(),
         timedOut: z.boolean().optional(),
       },
       annotations: READ_ONLY,
@@ -1352,8 +1354,8 @@ export const buildServer = (user: User): McpServer => {
       title: 'Recent bot faults',
       description:
         'Recent bot crashes for an arena (oldest first) as structured records: ' +
-        'the error code, the fault kind, the message, and the failing line where ' +
-        'the sandbox provided one. Richer and more reliable than grepping ' +
+        'the error code, the fault kind, the message, a `hint` for common ' +
+        'mistakes, and the failing line where the sandbox provided one. Richer and more reliable than grepping ' +
         'recent_logs — look codes up in robocodejs://reference/error-codes. ' +
         'Faults survive a match restart (each carries the tick `time` within ' +
         'its own match), so the previous match stays analyzable after the next ' +
@@ -1377,6 +1379,7 @@ export const buildServer = (user: User): McpServer => {
             code: z.string(),
             kind: z.string(),
             message: z.string(),
+            hint: z.string().optional(),
             line: z.number().optional(),
             column: z.number().optional(),
             timedOut: z.boolean(),

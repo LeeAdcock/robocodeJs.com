@@ -43,6 +43,9 @@ export default function AppPage(props: AppPageProps) {
 
 function AppEditorPage(props: AppPageProps) {
   const [error, setError] = useState('');
+  // Advice for one particular error, shown under it only while that error is
+  // the one in the banner — so replacing or clearing `error` retires it too.
+  const [hint, setHint] = useState<{ error: string; text?: string }>();
   const [notice, setNotice] = useState('');
   const [code, setCode] = useState('');
   const [app, setApp] = useState<App | null>(null);
@@ -112,10 +115,12 @@ function AppEditorPage(props: AppPageProps) {
       appId: string;
       code: string;
       message: string;
+      hint?: string;
       line?: number;
     };
     if (e.appId !== appId) return;
     setError(`${e.code}: ${e.message}`);
+    setHint({ error: `${e.code}: ${e.message}`, text: e.hint });
     setTimeout(() => setError(() => ''), 15000);
     if (typeof e.line === 'number')
       setFaultAnnotation({ line: e.line, message: `${e.code}: ${e.message}` });
@@ -344,6 +349,7 @@ function AppEditorPage(props: AppPageProps) {
           valid: boolean;
           errorCode?: string;
           message?: string;
+          hint?: string;
         };
         if (result.valid) {
           // A clean recompile clears any lingering error banner and the editor's
@@ -354,11 +360,11 @@ function AppEditorPage(props: AppPageProps) {
           setNotice('No errors found.');
           setTimeout(() => setNotice(''), 4000);
         } else {
-          setError(
-            `${result.errorCode ?? 'Error'}: ${
-              result.message ?? 'The bot has errors.'
-            }`
-          );
+          const message = `${result.errorCode ?? 'Error'}: ${
+            result.message ?? 'The bot has errors.'
+          }`;
+          setError(message);
+          setHint({ error: message, text: result.hint });
           setTimeout(() => setError(''), 15000);
         }
       })
@@ -495,6 +501,11 @@ function AppEditorPage(props: AppPageProps) {
           }}
         >
           {error}
+          {hint?.text && hint.error === error && (
+            <div>
+              <strong>Hint:</strong> {hint.text}
+            </div>
+          )}
         </Alert>
       )}
       {notice && (

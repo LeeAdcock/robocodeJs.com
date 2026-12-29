@@ -430,6 +430,12 @@ body.dark .log-level-chip .log-level-trace {
   background: rgba(255, 90, 90, 0.12);
 }
 
+/* Advice under a common error: quieter than the message it explains. */
+.logs .log-hint {
+  padding-left: 2em;
+  color: #9fd8b4;
+}
+
 /* Landing cue for the next/prev error and match navigation. */
 .logs .log-jump {
   outline: 1px solid #ffd54f;

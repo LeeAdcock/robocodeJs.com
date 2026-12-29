@@ -329,12 +329,17 @@ describe('AppPage (bot editor)', () => {
         valid: false,
         errorCode: 'E017',
         message: 'Unexpected end of input (line 1, char 12)',
+        // Rendered as text: markup in a hint must stay inert.
+        hint: 'A `{` was <b>never</b> closed.',
       },
     } as never);
     fireEvent.click(check);
     expect(
       await screen.findByText(/E017: Unexpected end of input/)
     ).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toContain(
+      'Hint: A `{` was <b>never</b> closed.'
+    );
 
     // Second Check is clean → banner gone, success notice shown, and the editor
     // is told to clear its gutter markers.
@@ -344,6 +349,7 @@ describe('AppPage (bot editor)', () => {
     fireEvent.click(check);
     expect(await screen.findByText('No errors found.')).toBeTruthy();
     expect(screen.queryByText(/E017:/)).toBeNull();
+    expect(screen.queryByText(/Hint:/)).toBeNull();
     expect(editor.getAttribute('data-clear-markers')).not.toBe(markersBefore);
   });
 

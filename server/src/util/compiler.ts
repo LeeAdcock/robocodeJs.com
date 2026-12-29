@@ -20,6 +20,7 @@ import { logBotFault, logger, LogEvent } from './logger';
 import { toApiHeading, toInternalHeading } from './geometry';
 import { parseMessage } from './message';
 import { lintUndeclared } from './sourceLint';
+import { hintFor, nameApiFunctions, SourceScan } from './errorHints';
 
 // Identifying context for a faulting bot, for the structured server log.
 const botCtx = (bot: Bot) => ({
@@ -44,11 +45,34 @@ const parseIsolateLocation = (
 // isolated-vm names the sandbox source `<isolated-vm>` in its error messages,
 // e.g. "Unexpected end of input [<isolated-vm>:22:1]". That internal detail is
 // noise to a bot author, so rewrite the location to a friendly "(line 22, char 1)"
-// and scrub any stray reference to the sandbox name.
+// and scrub any stray reference to the sandbox name. An API method's bridge code
+// is likewise replaced by the method's name (nameApiFunctions).
 const cleanErrorMessage = (message: string): string =>
-  message
+  nameApiFunctions(message)
     .replace(/\s*\[<isolated-vm>:(\d+):(\d+)\]/g, ' (line $1, char $2)')
     .replace(/<isolated-vm>/g, 'bot code');
+
+// Write a bot-code error to the bot's log. A hint, when there is one, is a field
+// on the same record rather than a second line, so the message text is unchanged
+// for anything that reads it. This is the host's own logger, so it doesn't draw
+// on the bot's per-tick log budget (see `_log`).
+const logBotError = (
+  bot: Bot,
+  level: 'warn' | 'error',
+  code: ErrorCodes,
+  err: unknown
+) => {
+  const text = `${code}: ${nameApiFunctions(String(err))}`;
+  const message = err instanceof Error ? err.message : String(err);
+  // The length check keeps cleanErrorMessage off huge thrown strings: unlike a
+  // fatal fault, an E019 can recur every tick.
+  const hint =
+    message.length <= MAX_LOG_LENGTH
+      ? hintFor(cleanErrorMessage(message), bot.process.sourceScan)
+      : undefined;
+  if (hint) bot.logger[level]({ hint }, text);
+  else bot.logger[level](text);
+};
 
 // Record a fatal bot fault on the environment's fault feed (a bounded buffer plus
 // a `botFault` SSE event) so a crash is surfaced prominently — in the UI (banner /
@@ -73,6 +97,7 @@ const emitBotFault = (
     code,
     kind,
     message,
+    hint: hintFor(message, bot.process.sourceScan),
     line,
     column,
     timedOut: /timed out|timeout/i.test(message),
@@ -110,7 +135,7 @@ function runInIsolate(
     .apply(undefined, args, { timeout: sandboxTimeoutMs() })
     .catch((e: unknown) => {
       const kind = code === ErrorCodes.E020 ? 'timer' : 'callback';
-      bot.logger.error(`${code}: ${e}`);
+      logBotError(bot, 'error', code, e);
       bot.appCrashed = true;
       logBotFault(botCtx(bot), kind, e);
       emitBotFault(bot, code, kind, e);
@@ -429,7 +454,7 @@ function exposeBot(bot: Bot, isolate: ivm.Isolate) {
         }
       )
       .catch((e: unknown) => {
-        bot.logger.error(`${ErrorCodes.E013}: ${e}`);
+        logBotError(bot, 'error', ErrorCodes.E013, e);
         bot.appCrashed = true;
         logBotFault(botCtx(bot), 'handler', e);
         emitBotFault(bot, ErrorCodes.E013, 'handler', e);
@@ -618,8 +643,11 @@ const executeLoad = (process: Process, bot: Bot): Promise<unknown> => {
   // reboot button).
   return appService.get(process.getAppId()).then((app) => {
     if (!app) return;
+    // The app's bots share one scan, so a bad save is parsed once, not per bot.
+    if (process.sourceScan?.source !== app.getSource())
+      process.sourceScan = new SourceScan(app.getSource());
     const onError = (e: unknown) => {
-      bot.logger.error(`${ErrorCodes.E017}: ${e}`);
+      logBotError(bot, 'error', ErrorCodes.E017, e);
       bot.appCrashed = true;
       logBotFault(botCtx(bot), 'load', e);
       emitBotFault(bot, ErrorCodes.E017, 'load', e);
@@ -1352,6 +1380,9 @@ export interface CheckResult {
   stage?: 'compile' | 'lint' | 'load';
   errorCode?: ErrorCodes;
   message?: string;
+  // Plain-text advice for common mistakes (errorHints.ts). Kept apart from
+  // `message`, whose format published VS Code extensions parse.
+  hint?: string;
   timedOut?: boolean;
 }
 
@@ -1376,6 +1407,7 @@ const DRY_RUN_SENTINEL = 'dry-run';
 const check = async (source: string): Promise<CheckResult> => {
   const env = new Environment(new Arena(DRY_RUN_SENTINEL, DRY_RUN_SENTINEL));
   const process = new Process(DRY_RUN_SENTINEL, /* persisted */ false);
+  const scan = new SourceScan(source);
   const failure = (stage: 'compile' | 'load', e: unknown): CheckResult => {
     const message = cleanErrorMessage(
       e instanceof Error ? e.message : String(e)
@@ -1387,6 +1419,7 @@ const check = async (source: string): Promise<CheckResult> => {
       // failure surface as E017; `stage` disambiguates which.
       errorCode: ErrorCodes.E017,
       message,
+      hint: hintFor(message, scan),
       timedOut: /timed out|timeout/i.test(message),
     };
   };
@@ -1422,6 +1455,11 @@ const check = async (source: string): Promise<CheckResult> => {
         errorCode: ErrorCodes.E027,
         message:
           shown.join('; ') + (more > 0 ? `; and ${more} more` : '') + '.',
+        // One hint is enough; it names the variable it is about.
+        hint: findings
+          .slice(0, MAX_LINT_FINDINGS_SHOWN)
+          .map((f) => hintFor(f.message, scan))
+          .find(Boolean),
         timedOut: false,
       };
     }
@@ -1443,4 +1481,5 @@ export default {
   init,
   check,
   emitBotFault,
+  logBotError,
 };

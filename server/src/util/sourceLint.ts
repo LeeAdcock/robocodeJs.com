@@ -1,4 +1,4 @@
-import { Linter } from 'eslint';
+import { Linter, Scope } from 'eslint';
 import globals from 'globals';
 
 // Static no-undef lint over bot source, run by compiler.check between the
@@ -14,7 +14,7 @@ import globals from 'globals';
 // The `_bot_*`/`__*` bridge internals are deliberately NOT listed: they exist
 // at runtime but are not contract, and the lint steering authors off them is a
 // feature. Keep this in sync when compiler.init gains or removes a global.
-const BOT_API_GLOBALS: Record<string, 'readonly'> = {
+export const BOT_API_GLOBALS: Record<string, 'readonly'> = {
   bot: 'readonly',
   arena: 'readonly',
   clock: 'readonly',
@@ -38,6 +38,20 @@ const LINT_GLOBALS: Record<string, 'readonly' | 'off'> = {
 
 const linter = new Linter();
 
+// Undeclared names analyzeSource describes; more than this isn't a typo.
+const MAX_UNDECLARED_NAMES = 20;
+
+const lint = (source: string) =>
+  linter.verify(source, {
+    languageOptions: {
+      ecmaVersion: 'latest',
+      sourceType: 'script',
+      parserOptions: { ecmaFeatures: { globalReturn: true } },
+      globals: LINT_GLOBALS,
+    },
+    rules: { 'no-undef': 'error' },
+  });
+
 export interface LintFinding {
   message: string; // e.g. "'speeed' is not defined."
   line: number;
@@ -50,15 +64,7 @@ export interface LintFinding {
 // mirrors the fact that the runtime wraps the source in a function body, where
 // a top-level `return` is legal.
 export const lintUndeclared = (source: string): LintFinding[] => {
-  const messages = linter.verify(source, {
-    languageOptions: {
-      ecmaVersion: 'latest',
-      sourceType: 'script',
-      parserOptions: { ecmaFeatures: { globalReturn: true } },
-      globals: LINT_GLOBALS,
-    },
-    rules: { 'no-undef': 'error' },
-  });
+  const messages = lint(source);
   // A parse error espree hits that V8 accepted (the compile stage has already
   // passed by the time we lint) is a parser disagreement, not an author error —
   // don't fail the check on it.
@@ -68,4 +74,44 @@ export const lintUndeclared = (source: string): LintFinding[] => {
     line: m.line,
     column: m.column,
   }));
+};
+
+export interface SourceAnalysis {
+  // Where the raw source stops parsing, when it does.
+  syntaxError?: { message: string; line: number };
+  // Every undeclared name, with the author's own names in scope where it is
+  // first used, and whether the same name is declared in some other scope.
+  undeclared: Map<string, { visible: string[]; declaredElsewhere: boolean }>;
+}
+
+// The facts errorHints.ts needs about a source that failed. Same parse as
+// lintUndeclared, so the two can't disagree about what is undeclared.
+export const analyzeSource = (source: string): SourceAnalysis => {
+  const undeclared: SourceAnalysis['undeclared'] = new Map();
+  const fatal = lint(source).find((m) => m.fatal);
+  if (fatal)
+    return {
+      syntaxError: {
+        message: fatal.message.replace(/^Parsing error: /, ''),
+        line: fatal.line,
+      },
+      undeclared,
+    };
+  const { globalScope, scopes } = linter.getSourceCode().scopeManager;
+  // Variables with a definition are the author's; the rest are globals.
+  const declared = (scope: Scope.Scope) =>
+    scope.variables.filter((v) => v.defs.length > 0).map((v) => v.name);
+  const everywhere = new Set(scopes.flatMap(declared));
+  for (const { identifier, from } of globalScope?.through ?? []) {
+    if (undeclared.has(identifier.name)) continue;
+    if (undeclared.size >= MAX_UNDECLARED_NAMES) break;
+    const visible: string[] = [];
+    for (let scope: Scope.Scope | null = from; scope; scope = scope.upper)
+      visible.push(...declared(scope));
+    undeclared.set(identifier.name, {
+      visible,
+      declaredElsewhere: everywhere.has(identifier.name),
+    });
+  }
+  return { undeclared };
 };
