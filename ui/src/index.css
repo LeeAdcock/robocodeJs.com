@@ -199,9 +199,6 @@ svg.motion-snap * {
   .topNavBar .nav-tools {
     display: none;
   }
-  .topNavBar .nav-feedback-icon {
-    display: none;
-  }
 }
 
 .markdown {

@@ -149,7 +149,7 @@ export default function FeedbackModal(props: FeedbackModalProps) {
             <Form.Check
               type="checkbox"
               id="feedback-contact"
-              label="It's OK to email me about this"
+              label="It's OK to follow up with me directly with questions about this feedback"
               checked={contactOk}
               onChange={(e) => setContactOk(e.target.checked)}
             />

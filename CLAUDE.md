@@ -138,7 +138,7 @@ A UI-only admin panel at `/admin` (tabs: Overview, Users, Ladder, Apps, Feedback
 
 ### Player feedback
 
-The navbar's "Feedback" item opens a form (`ui/src/components/feedbackModal.tsx`) that posts to `POST /api/feedback` (`api/feedback.ts`, `services/FeedbackService.ts`), read and triaged (new / done / archived) in the admin panel's Feedback tab. Signed-in only; a signed-out visitor gets the contact email instead. The form **lists everything it attaches** (page path without query string, app id, site version, user agent) and the privacy policy repeats that list, so attaching anything new means changing all three. Never attach bot source. The sender's email is returned by the admin list only when they ticked "OK to email me". `event=feedback.submitted` is logged without the message text, so an alarm can notify on it.
+The navbar's "Feedback" item opens a form (`ui/src/components/feedbackModal.tsx`) that posts to `POST /api/feedback` (`api/feedback.ts`, `services/FeedbackService.ts`), read and triaged (new / done / archived) in the admin panel's Feedback tab. Signed-in only; a signed-out visitor gets the contact email instead. The form **lists everything it attaches** (page path without query string, app id, site version, user agent) and the privacy policy repeats that list, so attaching anything new means changing all three. Never attach bot source. The sender's email is returned by the admin list only when they ticked "OK to follow up with me". `event=feedback.submitted` is logged without the message text, so an alarm can notify on it.
 
 ### SEO (public pages)
 

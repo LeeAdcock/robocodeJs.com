@@ -195,6 +195,10 @@ export default function NavBar(props: NavBarProps) {
   useEffect(() => {
     setExpanded(false);
   }, [location.pathname]);
+  const openFeedback = () => {
+    setExpanded(false);
+    setShowFeedback(true);
+  };
 
   return (
     <>
@@ -325,27 +329,16 @@ export default function NavBar(props: NavBarProps) {
                 </NavDropdown>
               </>
             )}
-            <Navbar.Text>
-              {/* An icon on wide screens (the bar has no room for another word
-                  at laptop widths) and the word in the phone menu. */}
-              <OverlayTrigger
-                placement="bottom"
-                overlay={<Tooltip id="feedback">Send feedback</Tooltip>}
+            {/* Phones only: the icon in nav-tools covers wider screens. */}
+            <Navbar.Text className="nav-mobile-only">
+              <button
+                type="button"
+                className="nav-link"
+                style={{ padding: '0px' }}
+                onClick={openFeedback}
               >
-                <button
-                  type="button"
-                  className="nav-link nav-feedback"
-                  style={{ padding: '0px' }}
-                  aria-label="Send feedback"
-                  onClick={() => {
-                    setExpanded(false);
-                    setShowFeedback(true);
-                  }}
-                >
-                  <FaRegCommentDots className="nav-feedback-icon" />
-                  <span className="nav-mobile-only">Feedback</span>
-                </button>
-              </OverlayTrigger>
+                Feedback
+              </button>
             </Navbar.Text>
           </Nav>
           <Nav className="nav-tools">
@@ -369,6 +362,20 @@ export default function NavBar(props: NavBarProps) {
                 onClick={() => toggleDarkMode()}
               >
                 {darkMode ? <FaSun /> : <FaMoon />}
+              </Button>
+            </OverlayTrigger>
+            <OverlayTrigger
+              placement="bottom"
+              overlay={<Tooltip id="feedback">Send feedback</Tooltip>}
+            >
+              <Button
+                variant="outline-light"
+                size="sm"
+                aria-label="Send feedback"
+                style={{ border: 'none' }}
+                onClick={openFeedback}
+              >
+                <FaRegCommentDots />
               </Button>
             </OverlayTrigger>
           </Nav>

@@ -48,7 +48,7 @@ export interface FeedbackRow extends NewFeedback {
   id: string;
   status: FeedbackStatus;
   userName: string | null;
-  // Present only when the player ticked "OK to email me".
+  // Present only when the player ticked "OK to follow up with me".
   email: string | null;
   createdTimestamp: string;
 }
