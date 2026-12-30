@@ -5,6 +5,23 @@ import { faultKey, faultToProblem, toProblems } from '../src/problems';
 // Fixtures are verbatim check_app_source results from the server's compiler.
 
 describe('toProblems', () => {
+  it('appends the first hint only after parsing all positions', () => {
+    const problems = toProblems({
+      valid: false,
+      stage: 'lint',
+      message:
+        "'fist' is not defined (line 2, char 4); 'x' is not defined (line 4, char 9).",
+      hint: 'Did you mean first?',
+    });
+    expect(problems).toEqual([
+      {
+        line: 1,
+        column: 3,
+        message: "'fist' is not defined Hint: Did you mean first?",
+      },
+      { line: 3, column: 8, message: "'x' is not defined" },
+    ]);
+  });
   it('returns nothing for a valid app', () => {
     expect(toProblems({ valid: true })).toEqual([]);
   });

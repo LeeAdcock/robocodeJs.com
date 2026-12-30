@@ -344,6 +344,7 @@ function AppEditorPage(props: AppPageProps) {
           valid: boolean;
           errorCode?: string;
           message?: string;
+          hint?: string;
         };
         if (result.valid) {
           // A clean recompile clears any lingering error banner and the editor's
@@ -357,7 +358,7 @@ function AppEditorPage(props: AppPageProps) {
           setError(
             `${result.errorCode ?? 'Error'}: ${
               result.message ?? 'The bot has errors.'
-            }`
+            }` + (result.hint ? ' Hint: ' + result.hint : '')
           );
           setTimeout(() => setError(''), 15000);
         }

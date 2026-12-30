@@ -8,6 +8,7 @@ export interface CheckResult {
   stage?: 'compile' | 'lint' | 'load';
   errorCode?: string;
   message?: string;
+  hint?: string;
   timedOut?: boolean;
 }
 
@@ -58,6 +59,9 @@ export const toProblems = (result: CheckResult): Problem[] => {
       message: code + part.replace(LOCATION, ''),
     });
   }
+  // Attach advice after parsing. A hint belongs to the first diagnostic.
+  if (result.hint && problems.length)
+    problems[0].message += ' Hint: ' + result.hint;
   return problems;
 };
 
@@ -69,6 +73,7 @@ export interface Fault {
   code: string;
   kind: string;
   message: string;
+  hint?: string;
   line?: number;
   column?: number;
   timedOut: boolean;
@@ -93,6 +98,7 @@ export const faultToProblem = (f: Fault): Problem => {
     column: Math.max(0, column - 1),
     message:
       `${f.code}: ${f.message.replace(LOCATION, '')} ` +
-      `(bot #${f.botIndex} crashed at tick ${f.time}${f.timedOut ? ', timed out' : ''})`,
+      `(bot #${f.botIndex} crashed at tick ${f.time}${f.timedOut ? ', timed out' : ''})` +
+      (f.hint ? ' Hint: ' + f.hint : ''),
   };
 };

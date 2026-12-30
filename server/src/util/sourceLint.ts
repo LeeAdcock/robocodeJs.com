@@ -49,7 +49,10 @@ export interface LintFinding {
 // so line AND column numbers match the author's editor exactly; globalReturn
 // mirrors the fact that the runtime wraps the source in a function body, where
 // a top-level `return` is legal.
-export const lintUndeclared = (source: string): LintFinding[] => {
+export const lintUndeclared = (
+  source: string,
+  visibleNames?: string[]
+): LintFinding[] => {
   const messages = linter.verify(source, {
     languageOptions: {
       ecmaVersion: 'latest',
@@ -63,6 +66,33 @@ export const lintUndeclared = (source: string): LintFinding[] => {
   // passed by the time we lint) is a parser disagreement, not an author error —
   // don't fail the check on it.
   if (messages.some((m) => m.fatal)) return [];
+  // Reuse ESLint's parsed scopes for the first diagnostic. Ignore comments,
+  // string contents and names declared inside unrelated functions. If there
+  // are too many candidates, skip suggestions rather than guessing.
+  if (visibleNames && messages.length) {
+    const root = linter.getSourceCode().scopeManager?.globalScope;
+    const first = messages[0];
+    const ref = root?.through
+      .slice(0, 128)
+      .find(
+        (r) =>
+          r.identifier.loc?.start.line === first.line &&
+          r.identifier.loc.start.column + 1 === first.column
+      );
+    let scope = ref?.from;
+    let budget = 512;
+    while (scope && budget-- > 0) {
+      for (const v of scope.variables) {
+        if (--budget <= 0 || visibleNames.length >= 128) {
+          visibleNames.length = 0;
+          break;
+        }
+        if (v.defs.length && v.name.length <= 64) visibleNames.push(v.name);
+      }
+      if (budget <= 0 || visibleNames.length >= 128) break;
+      scope = scope.upper ?? undefined;
+    }
+  }
   return messages.map((m) => ({
     message: m.message,
     line: m.line,
