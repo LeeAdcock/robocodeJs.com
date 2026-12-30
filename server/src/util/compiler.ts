@@ -20,6 +20,7 @@ import { logBotFault, logger, LogEvent } from './logger';
 import { toApiHeading, toInternalHeading } from './geometry';
 import { parseMessage } from './message';
 import { lintUndeclared } from './sourceLint';
+import { cleanCloneError, errorHint } from './errorHint';
 
 // Identifying context for a faulting bot, for the structured server log.
 const botCtx = (bot: Bot) => ({
@@ -46,26 +47,37 @@ const parseIsolateLocation = (
 // noise to a bot author, so rewrite the location to a friendly "(line 22, char 1)"
 // and scrub any stray reference to the sandbox name.
 const cleanErrorMessage = (message: string): string =>
-  message
+  cleanCloneError(message)
     .replace(/\s*\[<isolated-vm>:(\d+):(\d+)\]/g, ' (line $1, char $2)')
     .replace(/<isolated-vm>/g, 'bot code');
 
 // Record a fatal bot fault on the environment's fault feed (a bounded buffer plus
 // a `botFault` SSE event) so a crash is surfaced prominently — in the UI (banner /
 // in-arena indicator / jump-to-line) and to MCP (`recent_faults`). This is
-// additive: the per-site bot.logger + logBotFault calls stay as they are.
+// shared with the console so both report the same optional advice.
 const emitBotFault = (
   bot: Bot,
   code: ErrorCodes,
   kind: string,
-  err: unknown
+  err: unknown,
+  logToBot = false
 ) => {
   // Parse the location from the raw error (its stack/message still has the
   // <isolated-vm> marker), then clean the message shown to the author.
   const { line, column } = parseIsolateLocation(err);
-  const message = cleanErrorMessage(
-    err instanceof Error ? err.message : String(err)
-  );
+  const rawMessage = err instanceof Error ? err.message : String(err);
+  const message = cleanErrorMessage(rawMessage);
+  const hint = errorHint(message);
+  if (logToBot) {
+    const prefix = err instanceof Error ? err.name + ': ' : '';
+    bot.logger.error(
+      code +
+        ': ' +
+        prefix +
+        cleanCloneError(rawMessage) +
+        (hint ? ' Hint: ' + hint : '')
+    );
+  }
   bot.env.reportFault({
     appId: bot.process.appId,
     botId: bot.id,
@@ -73,6 +85,7 @@ const emitBotFault = (
     code,
     kind,
     message,
+    ...(hint ? { hint } : {}),
     line,
     column,
     timedOut: /timed out|timeout/i.test(message),
@@ -110,10 +123,9 @@ function runInIsolate(
     .apply(undefined, args, { timeout: sandboxTimeoutMs() })
     .catch((e: unknown) => {
       const kind = code === ErrorCodes.E020 ? 'timer' : 'callback';
-      bot.logger.error(`${code}: ${e}`);
       bot.appCrashed = true;
       logBotFault(botCtx(bot), kind, e);
-      emitBotFault(bot, code, kind, e);
+      emitBotFault(bot, code, kind, e, true);
     });
 }
 
@@ -429,10 +441,9 @@ function exposeBot(bot: Bot, isolate: ivm.Isolate) {
         }
       )
       .catch((e: unknown) => {
-        bot.logger.error(`${ErrorCodes.E013}: ${e}`);
         bot.appCrashed = true;
         logBotFault(botCtx(bot), 'handler', e);
-        emitBotFault(bot, ErrorCodes.E013, 'handler', e);
+        emitBotFault(bot, ErrorCodes.E013, 'handler', e, true);
         done_reject(e);
       });
     return { parked, done };
@@ -619,10 +630,9 @@ const executeLoad = (process: Process, bot: Bot): Promise<unknown> => {
   return appService.get(process.getAppId()).then((app) => {
     if (!app) return;
     const onError = (e: unknown) => {
-      bot.logger.error(`${ErrorCodes.E017}: ${e}`);
       bot.appCrashed = true;
       logBotFault(botCtx(bot), 'load', e);
-      emitBotFault(bot, ErrorCodes.E017, 'load', e);
+      emitBotFault(bot, ErrorCodes.E017, 'load', e, true);
     };
     let script: ivm.Script;
     try {
@@ -1337,10 +1347,9 @@ const init = (
       )
       .runSync(bot.getContext(), {});
   } catch (e) {
-    bot.logger.error(`${ErrorCodes.E018}: ${e}`);
     bot.appCrashed = true;
     logBotFault(botCtx(bot), 'init', e);
-    emitBotFault(bot, ErrorCodes.E018, 'init', e);
+    emitBotFault(bot, ErrorCodes.E018, 'init', e, true);
   }
 };
 
@@ -1352,6 +1361,7 @@ export interface CheckResult {
   stage?: 'compile' | 'lint' | 'load';
   errorCode?: ErrorCodes;
   message?: string;
+  hint?: string;
   timedOut?: boolean;
 }
 
@@ -1380,6 +1390,7 @@ const check = async (source: string): Promise<CheckResult> => {
     const message = cleanErrorMessage(
       e instanceof Error ? e.message : String(e)
     );
+    const hint = errorHint(message);
     return {
       valid: false,
       stage,
@@ -1387,6 +1398,7 @@ const check = async (source: string): Promise<CheckResult> => {
       // failure surface as E017; `stage` disambiguates which.
       errorCode: ErrorCodes.E017,
       message,
+      ...(hint ? { hint } : {}),
       timedOut: /timed out|timeout/i.test(message),
     };
   };
@@ -1407,7 +1419,8 @@ const check = async (source: string): Promise<CheckResult> => {
     // variable throws at runtime — catch it here with a line number instead,
     // including inside handlers the load stage below never executes. Runs
     // after the compile stage so a plain syntax error keeps its E017 shape.
-    const findings = lintUndeclared(source);
+    const names: string[] = [];
+    const findings = lintUndeclared(source, names);
     if (findings.length > 0) {
       const shown = findings
         .slice(0, MAX_LINT_FINDINGS_SHOWN)
@@ -1416,10 +1429,12 @@ const check = async (source: string): Promise<CheckResult> => {
             `${f.message.replace(/\.$/, '')} (line ${f.line}, char ${f.column})`
         );
       const more = findings.length - shown.length;
+      const hint = errorHint(findings[0].message, names);
       return {
         valid: false,
         stage: 'lint',
         errorCode: ErrorCodes.E027,
+        ...(hint ? { hint } : {}),
         message:
           shown.join('; ') + (more > 0 ? `; and ${more} more` : '') + '.',
         timedOut: false,

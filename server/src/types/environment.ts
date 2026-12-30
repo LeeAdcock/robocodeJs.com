@@ -28,6 +28,7 @@ export interface BotFault {
   code: string; // ErrorCodes value, e.g. "E017"
   kind: string; // where it happened: load | init | handler | timer | execute | catastrophic
   message: string;
+  hint?: string;
   line?: number;
   column?: number;
   timedOut: boolean;

@@ -26,6 +26,7 @@ interface Fault {
   appId: string;
   code: string;
   message: string;
+  hint?: string;
   line?: number;
 }
 
@@ -221,6 +222,7 @@ export default function AppLogsDock(props: AppLogsDockProps) {
                   }}
                 >
                   {fault.code}: {fault.message}
+                  {fault.hint && <span> Hint: {fault.hint}</span>}
                   {fault.line !== undefined ? ` (line ${fault.line})` : ''}
                 </div>
               ))}
